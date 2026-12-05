@@ -30,6 +30,7 @@ import (
 	"github.com/fess932/novelkit/novel"
 
 	"github.com/fess932/ntranslate/glossary"
+	"github.com/fess932/ntranslate/llm"
 	"github.com/fess932/ntranslate/translate"
 )
 
@@ -221,9 +222,22 @@ func (t *Translated) translate(ctx context.Context, bookID, editionID string, ci
 	if len(paragraphs) > 0 && sameText(paragraphs[0], ci.Name, ci.Title()) {
 		paragraphs = paragraphs[1:]
 	}
-	g, err := glossary.Load(filepath.Join(t.bookDir(bookID), "glossary.json"))
+	glossaryPath := filepath.Join(t.bookDir(bookID), "glossary.json")
+	g, err := glossary.Load(glossaryPath)
 	if err != nil {
 		return fmt.Errorf("glossary: %w", err)
+	}
+	added, err := t.tr.Terms(ctx, paragraphs, g)
+	if errors.Is(err, llm.ErrUnavailable) || ctx.Err() != nil {
+		return err
+	}
+	if len(added) > 0 {
+		if err := os.MkdirAll(t.bookDir(bookID), 0o755); err != nil {
+			return err
+		}
+		if err := g.Save(glossaryPath); err != nil {
+			return fmt.Errorf("glossary: %w", err)
+		}
 	}
 	if err := t.translateBook(ctx, bookID, g); err != nil {
 		return err

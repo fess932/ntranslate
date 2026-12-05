@@ -15,6 +15,7 @@ import (
 	"github.com/fess932/ntranslate/check"
 	"github.com/fess932/ntranslate/glossary"
 	"github.com/fess932/ntranslate/llm"
+	"github.com/fess932/ntranslate/typo"
 )
 
 //go:embed prompts/translate.txt
@@ -124,6 +125,9 @@ func (t *Translator) piece(ctx context.Context, src []string, g *glossary.Glossa
 		out := ans.Paragraphs
 		if t.Review && len(out) == len(src) {
 			out = t.review(ctx, src, out, header, res)
+		}
+		if len(out) == len(src) {
+			out = typo.Paragraphs(src, out)
 		}
 		problems := check.Translation(src, out, terms)
 		t.logf("attempt %d: %d paragraphs, %d problems", attempt, len(out), len(problems))

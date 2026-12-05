@@ -105,6 +105,13 @@ func run() error {
 			return err
 		}
 		start := time.Now()
+		if added, err := tr.Terms(ctx, paragraphs, g); err != nil {
+			return fmt.Errorf("%s: %w", title, err)
+		} else if len(added) > 0 {
+			if err := g.Save(filepath.Join(*out, "glossary.json")); err != nil {
+				return err
+			}
+		}
 		res, err := tr.Translate(ctx, translate.Chapter{Paragraphs: append([]string{title}, paragraphs...), Glossary: g})
 		if err != nil {
 			return fmt.Errorf("%s: %w", title, err)

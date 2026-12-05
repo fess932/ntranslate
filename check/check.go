@@ -47,6 +47,12 @@ func Translation(src, out []string, terms []glossary.Entry) []Problem {
 		if p, ok := lengthOff(s, t); ok {
 			ps = append(ps, Problem{n, p})
 		}
+		if strings.ContainsAny(t, "\"“”„") {
+			ps = append(ps, Problem{n, "English quotation marks: use «» for quotes and an em dash to open a line of dialogue"})
+		}
+		if strings.Count(t, "«") != strings.Count(t, "»") {
+			ps = append(ps, Problem{n, "unbalanced quotation marks «»"})
+		}
 		if strings.HasSuffix(t, "—") || strings.HasSuffix(t, "-") {
 			ps = append(ps, Problem{n, "ends with a dangling dash"})
 		}
