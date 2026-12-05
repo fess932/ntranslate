@@ -1,0 +1,283 @@
+// Package translate turns one chapter of English paragraphs into Russian with
+// a local model, keeping glossary names fixed, and checks and retries what the
+// model returns until it passes or attempts run out.
+package translate
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/fess932/ntranslate/check"
+	"github.com/fess932/ntranslate/glossary"
+	"github.com/fess932/ntranslate/llm"
+)
+
+//go:embed prompts/translate.txt
+var translatePrompt string
+
+//go:embed prompts/review.txt
+var reviewPrompt string
+
+// Translator translates chapters.
+type Translator struct {
+	Model llm.JSONModel
+	// Attempts per piece of a chapter, the first one included.
+	Attempts int
+	// PieceChars caps how much source text goes into one request. Small
+	// models keep paragraph counts straight far better in short pieces.
+	PieceChars int
+	// Review adds a second pass in which the model compares its translation
+	// with the original and fixes what it finds. Doubles the time.
+	Review bool
+	// Log, when set, is told about every attempt.
+	Log func(format string, args ...any)
+}
+
+// New returns a translator with defaults that suit a 12B model.
+func New(m llm.JSONModel) *Translator {
+	return &Translator{Model: m, Attempts: 3, PieceChars: 4000}
+}
+
+// Chapter is what to translate.
+type Chapter struct {
+	Paragraphs []string
+	Glossary   *glossary.Glossary
+	// Context is what happened before: a summary of the previous chapters.
+	Context string
+}
+
+// Result is the translation and what is still wrong with it after every
+// attempt was spent. Problems being empty means every check passed.
+type Result struct {
+	Paragraphs []string
+	Problems   []check.Problem
+	Usage      llm.Usage
+	Calls      int
+}
+
+// Translate translates a chapter piece by piece. A piece that never passes
+// keeps its best attempt and reports what is left wrong; only a failure to
+// get any usable answer at all is an error.
+func (t *Translator) Translate(ctx context.Context, ch Chapter) (*Result, error) {
+	g := ch.Glossary
+	if g == nil {
+		g = &glossary.Glossary{}
+	}
+	res := &Result{}
+	for _, piece := range split(ch.Paragraphs, t.PieceChars) {
+		out, problems, err := t.piece(ctx, piece, g, ch.Context, res)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range problems {
+			if p.Paragraph > 0 {
+				p.Paragraph += len(res.Paragraphs)
+			}
+			res.Problems = append(res.Problems, p)
+		}
+		res.Paragraphs = append(res.Paragraphs, out...)
+	}
+	return res, nil
+}
+
+type paragraphsAnswer struct {
+	Paragraphs []string `json:"paragraphs"`
+}
+
+var paragraphsSchema = map[string]any{
+	"type": "object",
+	"properties": map[string]any{
+		"paragraphs": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+	},
+	"required": []string{"paragraphs"},
+}
+
+func (t *Translator) piece(ctx context.Context, src []string, g *glossary.Glossary, story string, res *Result) ([]string, []check.Problem, error) {
+	terms := g.Find(strings.Join(src, "\n"))
+	header := glossaryBlock(terms) + contextBlock(story)
+	srcJSON := mustJSON(src)
+
+	var best []string
+	var bestProblems []check.Problem
+	var lastErr error
+	user := header + "Paragraphs (" + fmt.Sprint(len(src)) + "):\n" + srcJSON
+	for attempt := 1; attempt <= max(1, t.Attempts); attempt++ {
+		var ans paragraphsAnswer
+		u, err := t.Model.JSON(ctx, translatePrompt, user, paragraphsSchema, &ans)
+		t.add(res, u)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, nil, ctx.Err()
+			}
+			lastErr = err
+			t.logf("attempt %d: %v", attempt, err)
+			continue
+		}
+		out := ans.Paragraphs
+		if t.Review && len(out) == len(src) {
+			out = t.review(ctx, src, out, header, res)
+		}
+		problems := check.Translation(src, out, terms)
+		t.logf("attempt %d: %d paragraphs, %d problems", attempt, len(out), len(problems))
+		if best == nil || better(problems, bestProblems, len(out) == len(src), len(best) == len(src)) {
+			best, bestProblems = out, problems
+		}
+		if len(problems) == 0 {
+			break
+		}
+		user = header + "Paragraphs (" + fmt.Sprint(len(src)) + "):\n" + srcJSON +
+			"\n\nYour previous translation:\n" + mustJSON(out) +
+			"\n\nIt has these problems; fix them and return the full corrected translation:\n" + list(problems)
+	}
+	if best == nil {
+		return nil, nil, fmt.Errorf("translate: no usable answer: %w", lastErr)
+	}
+	if len(best) != len(src) {
+		return nil, nil, errors.New("translate: the model never returned the right number of paragraphs: " + list(bestProblems))
+	}
+	return best, bestProblems, nil
+}
+
+func better(p, bestP []check.Problem, fits, bestFits bool) bool {
+	if fits != bestFits {
+		return fits
+	}
+	return len(p) < len(bestP)
+}
+
+type reviewAnswer struct {
+	Issues []struct {
+		Paragraph int    `json:"paragraph"`
+		Problem   string `json:"problem"`
+	} `json:"issues"`
+	Paragraphs []string `json:"paragraphs"`
+}
+
+var reviewSchema = map[string]any{
+	"type": "object",
+	"properties": map[string]any{
+		"issues": map[string]any{"type": "array", "items": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"paragraph": map[string]any{"type": "integer"},
+				"problem":   map[string]any{"type": "string"},
+			},
+			"required": []string{"paragraph", "problem"},
+		}},
+		"paragraphs": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+	},
+	"required": []string{"issues", "paragraphs"},
+}
+
+func (t *Translator) review(ctx context.Context, src, out []string, header string, res *Result) []string {
+	type pair struct {
+		N  int    `json:"n"`
+		EN string `json:"en"`
+		RU string `json:"ru"`
+	}
+	pairs := make([]pair, len(src))
+	for i := range src {
+		pairs[i] = pair{i + 1, src[i], out[i]}
+	}
+	var ans reviewAnswer
+	u, err := t.Model.JSON(ctx, reviewPrompt, header+"Paragraphs:\n"+mustJSON(pairs), reviewSchema, &ans)
+	t.add(res, u)
+	if err != nil || len(ans.Paragraphs) != len(src) {
+		t.logf("review skipped: %v", err)
+		return out
+	}
+	for _, is := range ans.Issues {
+		t.logf("review: paragraph %d: %s", is.Paragraph, is.Problem)
+	}
+	return ans.Paragraphs
+}
+
+func (t *Translator) add(res *Result, u llm.Usage) {
+	res.Calls++
+	res.Usage.Prompt += u.Prompt
+	res.Usage.Completion += u.Completion
+	res.Usage.Reasoning += u.Reasoning
+}
+
+func (t *Translator) logf(format string, args ...any) {
+	if t.Log != nil {
+		t.Log(format, args...)
+	}
+}
+
+func glossaryBlock(terms []glossary.Entry) string {
+	if len(terms) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("Glossary (use exactly these translations):\n")
+	for _, e := range terms {
+		fmt.Fprintf(&b, "- %s → %s", e.Source, e.Target)
+		var notes []string
+		if e.Kind != "" {
+			notes = append(notes, e.Kind)
+		}
+		if e.Note != "" {
+			notes = append(notes, e.Note)
+		}
+		if len(notes) > 0 {
+			fmt.Fprintf(&b, " (%s)", strings.Join(notes, "; "))
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("\n")
+	return b.String()
+}
+
+func contextBlock(story string) string {
+	story = strings.TrimSpace(story)
+	if story == "" {
+		return ""
+	}
+	return "Story so far:\n" + story + "\n\n"
+}
+
+func list(ps []check.Problem) string {
+	var b strings.Builder
+	for _, p := range ps {
+		b.WriteString("- " + p.String() + "\n")
+	}
+	return b.String()
+}
+
+func mustJSON(v any) string {
+	raw, err := json.MarshalIndent(v, "", " ")
+	if err != nil {
+		panic(err)
+	}
+	return string(raw)
+}
+
+// split cuts a chapter into pieces of about limit characters along paragraph
+// boundaries; a single paragraph longer than the limit is a piece of its own.
+func split(paragraphs []string, limit int) [][]string {
+	if limit <= 0 {
+		return [][]string{paragraphs}
+	}
+	var pieces [][]string
+	var cur []string
+	size := 0
+	for _, p := range paragraphs {
+		n := utf8.RuneCountInString(p)
+		if len(cur) > 0 && size+n > limit {
+			pieces = append(pieces, cur)
+			cur, size = nil, 0
+		}
+		cur = append(cur, p)
+		size += n
+	}
+	if len(cur) > 0 {
+		pieces = append(pieces, cur)
+	}
+	return pieces
+}

@@ -1,0 +1,71 @@
+package translate
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/fess932/ntranslate/glossary"
+	"github.com/fess932/ntranslate/llm"
+)
+
+type scripted struct {
+	answers []any
+	users   []string
+}
+
+func (s *scripted) JSON(_ context.Context, _, user string, _ map[string]any, out any) (llm.Usage, error) {
+	s.users = append(s.users, user)
+	a := s.answers[0]
+	s.answers = s.answers[1:]
+	raw, _ := json.Marshal(a)
+	return llm.Usage{Completion: 10}, json.Unmarshal(raw, out)
+}
+
+func TestRetriesWithTheProblemsUntilClean(t *testing.T) {
+	m := &scripted{answers: []any{
+		map[string]any{"paragraphs": []string{"Феликс встал.", "Король — "}},
+		map[string]any{"paragraphs": []string{"Феликс Ариэль встал.", "Король нахмурился."}},
+	}}
+	tr := New(m)
+	g := &glossary.Glossary{Entries: []glossary.Entry{{Source: "Felix Ariel", Target: "Феликс Ариэль"}}}
+	res, err := tr.Translate(context.Background(), Chapter{
+		Paragraphs: []string{"Felix Ariel stood up.", "The king frowned."},
+		Glossary:   g,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Problems) != 0 || res.Calls != 2 {
+		t.Fatalf("problems %v after %d calls", res.Problems, res.Calls)
+	}
+	if !strings.Contains(m.users[0], "Felix Ariel → Феликс Ариэль") {
+		t.Errorf("glossary not in the prompt:\n%s", m.users[0])
+	}
+	if !strings.Contains(m.users[1], "dangling dash") || !strings.Contains(m.users[1], `"Felix Ariel" must be translated`) {
+		t.Errorf("retry does not name the problems:\n%s", m.users[1])
+	}
+}
+
+func TestKeepsBestAttemptWhenNoneIsClean(t *testing.T) {
+	m := &scripted{answers: []any{
+		map[string]any{"paragraphs": []string{"один", "два", "три"}},
+		map[string]any{"paragraphs": []string{"Он встал с crew cut.", "Король —"}},
+		map[string]any{"paragraphs": []string{"Он встал.", "Король —"}},
+	}}
+	res, err := New(m).Translate(context.Background(), Chapter{Paragraphs: []string{"He stood up.", "The king frowned."}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Paragraphs[0] != "Он встал." || len(res.Problems) != 1 {
+		t.Fatalf("got %v with %v", res.Paragraphs, res.Problems)
+	}
+}
+
+func TestSplitKeepsParagraphsWhole(t *testing.T) {
+	ps := split([]string{"aaaa", "bbbb", "cccccccccc", "d"}, 8)
+	if len(ps) != 3 || len(ps[2]) != 1 || ps[1][0] != "cccccccccc" && ps[2][0] != "d" {
+		t.Fatalf("got %v", ps)
+	}
+}

@@ -1,0 +1,33 @@
+# ntranslate
+
+Translates web novels from English into Russian with a local model, chapter by
+chapter, keeping names and terms the same across thousands of chapters.
+Downloading is [novelkit](https://github.com/fess932/novelkit)'s job; this
+module only translates.
+
+- `llm` — any OpenAI-compatible API (LM Studio, Ollama, llama.cpp server, vLLM).
+  Thinking is off by default: about 4x faster for a small loss in quality.
+- `glossary` — names and terms with their translations; the entries found in a
+  chapter go into its prompt, and the translation is checked against them
+  whatever the case ending.
+- `check` — mechanical faults: lost or merged paragraphs, English left
+  untranslated, CJK characters, glossary misses, dangling dashes, suspicious
+  length.
+- `translate` — splits a chapter into pieces, translates, checks, and retries
+  with the problems listed until the piece passes or attempts run out.
+
+```sh
+go install github.com/fess932/ntranslate/cmd/ntranslate@latest
+ntranslate -out out/book -from 1 -to 5 https://freewebnovel.com/novel/<book>
+```
+
+`out/book/glossary.json` is read before translating:
+
+```json
+{"entries": [
+  {"en": "Felix Ariel", "ru": "Феликс Ариэль", "kind": "character", "note": "protagonist, male"}
+]}
+```
+
+Tested with `gemma-4-12b-it` (Q6_K) on an RTX 4080: about 2 minutes for a
+chapter of 100 paragraphs.
