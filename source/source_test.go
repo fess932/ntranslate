@@ -124,3 +124,29 @@ func TestRangeStartsLaterButKeepsPositions(t *testing.T) {
 		t.Fatalf("positions must match the original: %+v", list)
 	}
 }
+
+func TestARangeAfterAGapStillListsItsChapters(t *testing.T) {
+	ctx := context.Background()
+	ts, _ := newTranslated(t, 60)
+	for _, r := range [][2]int{{1, 3}, {50, 52}} {
+		for range r[1] - r[0] + 1 {
+			if _, err := ts.Next(ctx, "book", "", r[0], r[1]); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := ts.Progress(ctx, "book", "", 50, 0); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := ts.Chapters(ctx, "book", "")
+	if len(list) != 52 {
+		t.Fatalf("from 50: list ends at %d, want 52", len(list))
+	}
+	if _, err := ts.Progress(ctx, "book", "", 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	list, _ = ts.Chapters(ctx, "book", "")
+	if len(list) != 3 {
+		t.Fatalf("from 1: list ends at %d, want 3", len(list))
+	}
+}

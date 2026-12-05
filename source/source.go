@@ -50,6 +50,10 @@ type Translated struct {
 
 	mu    sync.Mutex
 	lists map[string]listCache
+	// starts is where the range last asked about begins, per book, so the
+	// chapter list can begin there too and step over an untranslated gap
+	// in front of it.
+	starts map[string]int
 }
 
 type listCache struct {
@@ -60,7 +64,7 @@ type listCache struct {
 // Wrap returns a source serving src translated into Russian, keeping its
 // translations under root.
 func Wrap(src novel.Source, root string, tr *translate.Translator) *Translated {
-	return &Translated{src: src, root: root, tr: tr, lists: map[string]listCache{}}
+	return &Translated{src: src, root: root, tr: tr, lists: map[string]listCache{}, starts: map[string]int{}}
 }
 
 // Inner is the wrapped source.
@@ -115,7 +119,11 @@ func (t *Translated) Chapters(ctx context.Context, bookID, editionID string) ([]
 		return nil, err
 	}
 	end, started := 0, false
-	for i, ci := range all {
+	t.mu.Lock()
+	lo := t.starts[bookID+"|"+editionID]
+	t.mu.Unlock()
+	for i := min(lo, len(all)); i < len(all); i++ {
+		ci := all[i]
 		rec, ok := t.load(bookID, editionID, ci)
 		if !ok {
 			if started {
@@ -179,6 +187,9 @@ func (t *Translated) Progress(ctx context.Context, bookID, editionID string, fro
 		return Progress{}, err
 	}
 	lo, hi := bounds(from, to, len(all))
+	t.mu.Lock()
+	t.starts[bookID+"|"+editionID] = lo
+	t.mu.Unlock()
 	p := Progress{Total: hi - lo}
 	for i := lo; i < hi; i++ {
 		if _, ok := t.load(bookID, editionID, all[i]); ok {
