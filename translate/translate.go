@@ -77,7 +77,7 @@ func (t *Translator) Translate(ctx context.Context, ch Chapter) (*Result, error)
 	pieces := split(ch.Paragraphs, t.PieceChars)
 	for i, piece := range pieces {
 		t.current = Step{Stage: StageTranslate, Piece: i + 1, Pieces: len(pieces), Paragraphs: len(ch.Paragraphs)}
-		out, problems, err := t.piece(ctx, piece, g, ch.Context, res)
+		out, problems, err := t.fitted(ctx, piece, g, ch.Context, res)
 		if err != nil {
 			return nil, err
 		}
@@ -103,6 +103,35 @@ var paragraphsSchema = map[string]any{
 	},
 	"required": []string{"paragraphs"},
 }
+
+// fitted translates a piece and, when the model keeps losing or merging
+// paragraphs in it, translates its halves apart: a shorter request keeps the
+// count straight, and a chapter never stalls on one stubborn piece.
+func (t *Translator) fitted(ctx context.Context, src []string, g *glossary.Glossary, story string, res *Result) ([]string, []check.Problem, error) {
+	out, problems, err := t.piece(ctx, src, g, story, res)
+	if !errors.Is(err, errParagraphCount) || len(src) < 2 {
+		return out, problems, err
+	}
+	t.logf("piece of %d paragraphs never kept its count; translating its halves", len(src))
+	half := len(src) / 2
+	a, pa, err := t.fitted(ctx, src[:half], g, story, res)
+	if err != nil {
+		return nil, nil, err
+	}
+	b, pb, err := t.fitted(ctx, src[half:], g, story, res)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, p := range pb {
+		if p.Paragraph > 0 {
+			p.Paragraph += half
+		}
+		pa = append(pa, p)
+	}
+	return append(a, b...), pa, nil
+}
+
+var errParagraphCount = errors.New("translate: the model never returned the right number of paragraphs")
 
 func (t *Translator) piece(ctx context.Context, src []string, g *glossary.Glossary, story string, res *Result) ([]string, []check.Problem, error) {
 	terms := g.Find(strings.Join(src, "\n"))
@@ -154,7 +183,7 @@ func (t *Translator) piece(ctx context.Context, src []string, g *glossary.Glossa
 		return nil, nil, fmt.Errorf("translate: no usable answer: %w", lastErr)
 	}
 	if len(best) != len(src) {
-		return nil, nil, errors.New("translate: the model never returned the right number of paragraphs: " + list(bestProblems))
+		return nil, nil, fmt.Errorf("%w: %s", errParagraphCount, list(bestProblems))
 	}
 	return best, bestProblems, nil
 }

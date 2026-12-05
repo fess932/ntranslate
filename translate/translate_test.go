@@ -69,3 +69,20 @@ func TestSplitKeepsParagraphsWhole(t *testing.T) {
 		t.Fatalf("got %v", ps)
 	}
 }
+
+func TestPieceThatLosesAParagraphIsTranslatedInHalves(t *testing.T) {
+	merged := map[string]any{"paragraphs": []string{"Он встал. Король нахмурился.", "Ушёл."}}
+	m := &scripted{answers: []any{
+		merged, merged, merged,
+		map[string]any{"paragraphs": []string{"Он встал."}},
+		map[string]any{"paragraphs": []string{"Король нахмурился.", "Ушёл."}},
+	}}
+	res, err := New(m).Translate(context.Background(), Chapter{Paragraphs: []string{"He stood up.", "The king frowned.", "Left."}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"Он встал.", "Король нахмурился.", "Ушёл."}
+	if strings.Join(res.Paragraphs, "|") != strings.Join(want, "|") || res.Calls != 5 {
+		t.Fatalf("got %v after %d calls", res.Paragraphs, res.Calls)
+	}
+}
