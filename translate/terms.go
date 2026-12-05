@@ -68,6 +68,7 @@ func (t *Translator) Terms(ctx context.Context, paragraphs []string, g *glossary
 		}
 	}
 	user := glossaryBlock(related) + "Candidates:\n" + mustJSON(cands)
+	t.Report(Step{Stage: StageTerms, Candidates: len(cands)})
 
 	var ans termsAnswer
 	var err error
