@@ -114,6 +114,9 @@ func (t *Translator) piece(ctx context.Context, src []string, g *glossary.Glossa
 			if ctx.Err() != nil {
 				return nil, nil, ctx.Err()
 			}
+			if errors.Is(err, llm.ErrUnavailable) {
+				return nil, nil, err
+			}
 			lastErr = err
 			t.logf("attempt %d: %v", attempt, err)
 			continue

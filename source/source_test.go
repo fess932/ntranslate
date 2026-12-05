@@ -1,0 +1,126 @@
+package source
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/fess932/novelkit/markup"
+	"github.com/fess932/novelkit/novel"
+
+	"github.com/fess932/ntranslate/llm"
+	"github.com/fess932/ntranslate/translate"
+)
+
+type fakeSource struct {
+	chapters []novel.ChapterInfo
+	fetched  []int
+}
+
+func (f *fakeSource) ID() string                                           { return "fake" }
+func (f *fakeSource) Supports(string) bool                                 { return true }
+func (f *fakeSource) ParseRef(string) (string, bool)                       { return "book", true }
+func (f *fakeSource) Search(context.Context, string) ([]novel.Book, error) { return nil, nil }
+func (f *fakeSource) Fetch(context.Context, string) ([]byte, string, error) {
+	return nil, "", novel.ErrNotFound
+}
+func (f *fakeSource) DecodeChapter([]byte) (*novel.Chapter, error) { return nil, novel.ErrUnsupported }
+func (f *fakeSource) Book(context.Context, string) (*novel.Book, error) {
+	return &novel.Book{ID: "book", Title: "Florida Man", Language: "en", Description: "<p>A man.</p>"}, nil
+}
+func (f *fakeSource) Chapters(context.Context, string, string) ([]novel.ChapterInfo, error) {
+	return append([]novel.ChapterInfo(nil), f.chapters...), nil
+}
+func (f *fakeSource) Chapter(_ context.Context, _, _ string, ci novel.ChapterInfo) (*novel.Chapter, error) {
+	f.fetched = append(f.fetched, ci.Index)
+	return &novel.Chapter{Info: ci, Content: markup.HTML("<p>" + ci.Name + "</p><p>He walked " + ci.Number + ".</p>")}, nil
+}
+
+type echoModel struct{}
+
+func (echoModel) JSON(_ context.Context, _, user string, _ map[string]any, out any) (llm.Usage, error) {
+	i := strings.LastIndex(user, "):\n")
+	var src []string
+	if err := json.Unmarshal([]byte(user[i+3:]), &src); err != nil {
+		return llm.Usage{}, err
+	}
+	ru := make([]string, len(src))
+	for k, s := range src {
+		ru[k] = "ру " + strings.NewReplacer("He walked", "Он шёл", "Florida Man", "Флоридский мужик", "A man.", "Мужик.").Replace(s)
+	}
+	raw, _ := json.Marshal(map[string]any{"paragraphs": ru})
+	return llm.Usage{}, json.Unmarshal(raw, out)
+}
+
+func newTranslated(t *testing.T, n int) (*Translated, *fakeSource) {
+	f := &fakeSource{}
+	for i := 1; i <= n; i++ {
+		num := string(rune('0' + i))
+		f.chapters = append(f.chapters, novel.ChapterInfo{ID: "chapter-" + num, Index: i, Number: num, Name: "Part " + num})
+	}
+	return Wrap(f, t.TempDir(), translate.New(echoModel{})), f
+}
+
+func TestChaptersGrowOneTranslationAtATime(t *testing.T) {
+	ctx := context.Background()
+	tr, f := newTranslated(t, 3)
+
+	list, _ := tr.Chapters(ctx, "book", "")
+	if len(list) != 0 {
+		t.Fatalf("nothing translated yet, got %d chapters", len(list))
+	}
+	ci, err := tr.Next(ctx, "book", "", 0, 0)
+	if err != nil || ci == nil || ci.Index != 1 {
+		t.Fatalf("next: %v %v", ci, err)
+	}
+	list, _ = tr.Chapters(ctx, "book", "")
+	if len(list) != 1 || list[0].Name != "ру Part 1" {
+		t.Fatalf("got %+v", list)
+	}
+	ch, err := tr.Chapter(ctx, "book", "", list[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ch.Content.PlainText(); !strings.Contains(got, "ру Он шёл 1.") || strings.Contains(got, "Part") {
+		t.Fatalf("chapter text %q", got)
+	}
+	if _, err := tr.Chapter(ctx, "book", "", f.chapters[1]); err == nil {
+		t.Fatal("an untranslated chapter must not be served")
+	}
+
+	b, _ := tr.Book(ctx, "book")
+	if b.Title != "ру Флоридский мужик" || b.OriginalTitle != "Florida Man" || b.Language != "ru" {
+		t.Fatalf("book %+v", b)
+	}
+
+	before := len(f.fetched)
+	for range 2 {
+		if _, err := tr.Next(ctx, "book", "", 0, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ci, _ := tr.Next(ctx, "book", "", 0, 0); ci != nil {
+		t.Fatalf("all done, yet next is %v", ci)
+	}
+	if len(f.fetched)-before != 2 {
+		t.Fatalf("each chapter is downloaded once, fetched %v", f.fetched)
+	}
+	p, _ := tr.Progress(ctx, "book", "", 0, 0)
+	if p.Translated != 3 || p.Total != 3 || p.Next != 0 {
+		t.Fatalf("progress %+v", p)
+	}
+}
+
+func TestRangeStartsLaterButKeepsPositions(t *testing.T) {
+	ctx := context.Background()
+	tr, _ := newTranslated(t, 4)
+	ci, err := tr.Next(ctx, "book", "", 3, 0)
+	if err != nil || ci.Index != 3 {
+		t.Fatalf("next: %v %v", ci, err)
+	}
+	list, _ := tr.Chapters(ctx, "book", "")
+	if len(list) != 3 || list[2].Index != 3 {
+		t.Fatalf("positions must match the original: %+v", list)
+	}
+}

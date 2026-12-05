@@ -91,6 +91,42 @@ type chatResponse struct {
 	} `json:"error"`
 }
 
+// ErrUnavailable means the model server did not answer at all: the machine
+// with the GPU is off, asleep, or the server is not running.
+var ErrUnavailable = errors.New("llm: the model server is not reachable")
+
+// Ping checks that the server answers and knows the model.
+func (c *Client) Ping(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/models", nil)
+	if err != nil {
+		return err
+	}
+	if c.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	}
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	defer resp.Body.Close()
+	var list struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&list) != nil {
+		return fmt.Errorf("%w: %s", ErrUnavailable, resp.Status)
+	}
+	for _, m := range list.Data {
+		if m.ID == c.Model {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: the server does not have the model %q", ErrUnavailable, c.Model)
+}
+
 // ErrTruncated means the model stopped at its token limit mid-answer.
 var ErrTruncated = errors.New("llm: answer cut off at the token limit")
 
@@ -125,7 +161,10 @@ func (c *Client) JSON(ctx context.Context, system, user string, schema map[strin
 	}
 	resp, err := c.HTTP.Do(hreq)
 	if err != nil {
-		return Usage{}, fmt.Errorf("llm: %w", err)
+		if ctx.Err() != nil {
+			return Usage{}, ctx.Err()
+		}
+		return Usage{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(resp.Body)

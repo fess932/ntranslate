@@ -1,0 +1,417 @@
+// Package source wraps a novelkit source whose books are not in Russian, so
+// that what novelkit downloads and assembles is the Russian translation.
+//
+// Chapters are translated one at a time by Next, and a translation once made
+// is kept and never redone on its own: a reader's place in a book is a
+// position in its text, so a chapter that changed would move it. Chapters
+// returns the chapter list only as far as the translation has reached, so to
+// novelkit a newly translated chapter looks exactly like a newly published
+// one, and everything built for serials — checking, appending, rebuilding only
+// when something is new — works unchanged.
+package source
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/fess932/novelkit/markup"
+	"github.com/fess932/novelkit/novel"
+
+	"github.com/fess932/ntranslate/glossary"
+	"github.com/fess932/ntranslate/translate"
+)
+
+// Language is what the translation is into.
+const Language = "ru"
+
+// ErrNotTranslated is returned for a chapter the translation has not reached.
+var ErrNotTranslated = errors.New("ntranslate: chapter not translated yet")
+
+// Translated is a novel.Source that serves the Russian translation of another.
+type Translated struct {
+	src  novel.Source
+	root string
+	tr   *translate.Translator
+	// Model names what translated, for the record kept with each chapter.
+	Model string
+
+	mu    sync.Mutex
+	lists map[string]listCache
+}
+
+type listCache struct {
+	at   time.Time
+	list []novel.ChapterInfo
+}
+
+// Wrap returns a source serving src translated into Russian, keeping its
+// translations under root.
+func Wrap(src novel.Source, root string, tr *translate.Translator) *Translated {
+	return &Translated{src: src, root: root, tr: tr, lists: map[string]listCache{}}
+}
+
+// Inner is the wrapped source.
+func (t *Translated) Inner() novel.Source { return t.src }
+
+// ID implements novel.Source. It differs from the wrapped source's, because
+// what the download cache holds under it is different text.
+func (t *Translated) ID() string { return t.src.ID() + "-" + Language }
+
+func (t *Translated) Supports(rawURL string) bool { return t.src.Supports(rawURL) }
+
+func (t *Translated) ParseRef(rawURL string) (string, bool) { return t.src.ParseRef(rawURL) }
+
+func (t *Translated) Search(ctx context.Context, q string) ([]novel.Book, error) {
+	return t.src.Search(ctx, q)
+}
+
+func (t *Translated) Fetch(ctx context.Context, rawURL string) ([]byte, string, error) {
+	return t.src.Fetch(ctx, rawURL)
+}
+
+// Book implements novel.Source: the original's details, with the title and
+// description translated once the first chapter has been.
+func (t *Translated) Book(ctx context.Context, bookID string) (*novel.Book, error) {
+	b, err := t.src.Book(ctx, bookID)
+	if err != nil {
+		return nil, err
+	}
+	out := *b
+	if out.OriginalTitle == "" {
+		out.OriginalTitle = b.Title
+	}
+	out.Language = Language
+	var meta bookMeta
+	if readJSON(filepath.Join(t.bookDir(bookID), "book.json"), &meta) == nil {
+		if meta.Title != "" {
+			out.Title = meta.Title
+		}
+		if meta.Description != "" {
+			out.Description = meta.Description
+		}
+	}
+	return &out, nil
+}
+
+// Chapters implements novel.Source: the original's list, cut off after the
+// last chapter of the first unbroken run of translated ones. Positions stay
+// those of the original, so a chapter range means the same chapters in both.
+func (t *Translated) Chapters(ctx context.Context, bookID, editionID string) ([]novel.ChapterInfo, error) {
+	all, err := t.original(ctx, bookID, editionID, false)
+	if err != nil {
+		return nil, err
+	}
+	end, started := 0, false
+	for i, ci := range all {
+		rec, ok := t.load(bookID, editionID, ci)
+		if !ok {
+			if started {
+				break
+			}
+			continue
+		}
+		started = true
+		all[i].Name = rec.Name
+		end = i + 1
+	}
+	return all[:end], nil
+}
+
+// Chapter implements novel.Source, from the stored translation only.
+func (t *Translated) Chapter(_ context.Context, bookID, editionID string, ci novel.ChapterInfo) (*novel.Chapter, error) {
+	path := t.chapterPath(bookID, editionID, ci)
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%w: %d", ErrNotTranslated, ci.Index)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return t.DecodeChapter(raw)
+}
+
+// DecodeChapter implements novel.Source.
+func (t *Translated) DecodeChapter(raw []byte) (*novel.Chapter, error) {
+	var rec record
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		return nil, err
+	}
+	var b strings.Builder
+	for _, p := range rec.Paragraphs {
+		b.WriteString("<p>")
+		b.WriteString(html.EscapeString(p))
+		b.WriteString("</p>\n")
+	}
+	return &novel.Chapter{
+		Info:    novel.ChapterInfo{ID: rec.ID, Index: rec.Index, Volume: rec.Volume, Number: rec.Number, Name: rec.Name},
+		Content: markup.HTML(b.String()),
+		Raw:     raw,
+	}, nil
+}
+
+// Progress is how far the translation of a book has got.
+type Progress struct {
+	Translated int
+	Total      int
+	// Next is the position (1-based) of the next chapter to translate within
+	// the range asked for, or 0 when the range is done.
+	Next int
+}
+
+// Progress reports translated chapters within positions from..to (to = 0
+// means to the end).
+func (t *Translated) Progress(ctx context.Context, bookID, editionID string, from, to int) (Progress, error) {
+	all, err := t.original(ctx, bookID, editionID, false)
+	if err != nil {
+		return Progress{}, err
+	}
+	lo, hi := bounds(from, to, len(all))
+	p := Progress{Total: hi - lo}
+	for i := lo; i < hi; i++ {
+		if _, ok := t.load(bookID, editionID, all[i]); ok {
+			p.Translated++
+		} else if p.Next == 0 {
+			p.Next = i + 1
+		}
+	}
+	return p, nil
+}
+
+// Next translates the first untranslated chapter within positions from..to
+// (to = 0 means to the end) and says which one it was; nil means there is
+// nothing left in the range. The chapter list is asked for afresh, so new
+// chapters published upstream are picked up.
+func (t *Translated) Next(ctx context.Context, bookID, editionID string, from, to int) (*novel.ChapterInfo, error) {
+	all, err := t.original(ctx, bookID, editionID, true)
+	if err != nil {
+		return nil, err
+	}
+	lo, hi := bounds(from, to, len(all))
+	for i := lo; i < hi; i++ {
+		ci := all[i]
+		if _, ok := t.load(bookID, editionID, ci); ok {
+			continue
+		}
+		if err := t.translate(ctx, bookID, editionID, ci); err != nil {
+			return nil, err
+		}
+		return &ci, nil
+	}
+	return nil, nil
+}
+
+func (t *Translated) translate(ctx context.Context, bookID, editionID string, ci novel.ChapterInfo) error {
+	ch, err := t.src.Chapter(ctx, bookID, editionID, ci)
+	if err != nil {
+		return fmt.Errorf("download chapter %d: %w", ci.Index, err)
+	}
+	paragraphs := splitParagraphs(ch.Content.PlainText())
+	if len(paragraphs) > 0 && sameText(paragraphs[0], ci.Name, ci.Title()) {
+		paragraphs = paragraphs[1:]
+	}
+	g, err := glossary.Load(filepath.Join(t.bookDir(bookID), "glossary.json"))
+	if err != nil {
+		return fmt.Errorf("glossary: %w", err)
+	}
+	if err := t.translateBook(ctx, bookID, g); err != nil {
+		return err
+	}
+	name := strings.TrimSpace(ci.Name)
+	input := paragraphs
+	if name != "" {
+		input = append([]string{name}, paragraphs...)
+	}
+	res, err := t.tr.Translate(ctx, translate.Chapter{Paragraphs: input, Glossary: g})
+	if err != nil {
+		return fmt.Errorf("translate chapter %d: %w", ci.Index, err)
+	}
+	out := res.Paragraphs
+	rec := record{
+		ID: ci.ID, Index: ci.Index, Volume: ci.Volume, Number: ci.Number,
+		OriginalName: ci.Name, SourceSHA: sha(strings.Join(paragraphs, "\n\n")),
+		Model: t.Model, TranslatedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+	if name != "" {
+		rec.Name, out = out[0], out[1:]
+	}
+	rec.Paragraphs = out
+	for _, p := range res.Problems {
+		rec.Problems = append(rec.Problems, p.String())
+	}
+	return writeJSON(t.chapterPath(bookID, editionID, ci), rec)
+}
+
+type bookMeta struct {
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	Original    string `json:"original_title"`
+}
+
+// translateBook translates the title and description once, before the first
+// chapter, so the book never changes its name after it is on a reader.
+func (t *Translated) translateBook(ctx context.Context, bookID string, g *glossary.Glossary) error {
+	path := filepath.Join(t.bookDir(bookID), "book.json")
+	var meta bookMeta
+	if readJSON(path, &meta) == nil {
+		return nil
+	}
+	b, err := t.src.Book(ctx, bookID)
+	if err != nil {
+		return err
+	}
+	desc := splitParagraphs(markup.HTML(b.Description).PlainText())
+	res, err := t.tr.Translate(ctx, translate.Chapter{Paragraphs: append([]string{b.Title}, desc...), Glossary: g})
+	if err != nil {
+		return fmt.Errorf("translate the title: %w", err)
+	}
+	meta = bookMeta{Title: res.Paragraphs[0], Original: b.Title}
+	if len(res.Paragraphs) > 1 {
+		var d strings.Builder
+		for _, p := range res.Paragraphs[1:] {
+			d.WriteString("<p>" + html.EscapeString(p) + "</p>")
+		}
+		meta.Description = d.String()
+	}
+	return writeJSON(path, meta)
+}
+
+type record struct {
+	ID           string   `json:"id"`
+	Index        int      `json:"index"`
+	Volume       string   `json:"volume,omitempty"`
+	Number       string   `json:"number,omitempty"`
+	Name         string   `json:"name"`
+	OriginalName string   `json:"original_name"`
+	Paragraphs   []string `json:"paragraphs"`
+	Problems     []string `json:"problems,omitempty"`
+	SourceSHA    string   `json:"source_sha"`
+	Model        string   `json:"model"`
+	TranslatedAt string   `json:"translated_at"`
+}
+
+func (t *Translated) load(bookID, editionID string, ci novel.ChapterInfo) (record, bool) {
+	var rec record
+	if readJSON(t.chapterPath(bookID, editionID, ci), &rec) != nil {
+		return rec, false
+	}
+	return rec, true
+}
+
+// original lists the wrapped source's chapters, remembered for a few minutes
+// so serving Chapters does not drive a browser on every call.
+func (t *Translated) original(ctx context.Context, bookID, editionID string, fresh bool) ([]novel.ChapterInfo, error) {
+	k := bookID + "#" + editionID
+	t.mu.Lock()
+	c, ok := t.lists[k]
+	t.mu.Unlock()
+	if ok && !fresh && time.Since(c.at) < 10*time.Minute {
+		return append([]novel.ChapterInfo(nil), c.list...), nil
+	}
+	list, err := t.src.Chapters(ctx, bookID, editionID)
+	if err != nil {
+		return nil, err
+	}
+	novel.SortChapters(list)
+	t.mu.Lock()
+	t.lists[k] = listCache{at: time.Now(), list: list}
+	t.mu.Unlock()
+	return append([]novel.ChapterInfo(nil), list...), nil
+}
+
+// BookDir is where the translations of a book and its glossary.json live.
+func (t *Translated) BookDir(bookID string) string { return t.bookDir(bookID) }
+
+func (t *Translated) bookDir(bookID string) string {
+	return filepath.Join(t.root, safe(t.src.ID()), safe(bookID))
+}
+
+func (t *Translated) chapterPath(bookID, editionID string, ci novel.ChapterInfo) string {
+	ed := editionID
+	if ed == "" {
+		ed = "default"
+	}
+	id := ci.ID
+	if id == "" {
+		id = fmt.Sprint(ci.Index)
+	}
+	return filepath.Join(t.bookDir(bookID), safe(ed), safe(id)+".json")
+}
+
+var unsafeChars = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+
+func safe(s string) string {
+	clean := strings.Trim(unsafeChars.ReplaceAllString(s, "_"), "._")
+	if clean == "" || len(clean) > 80 || clean != s {
+		return clean[:min(len(clean), 60)] + "-" + sha(s)[:10]
+	}
+	return clean
+}
+
+func bounds(from, to, n int) (int, int) {
+	lo := max(from, 1) - 1
+	hi := n
+	if to > 0 && to < n {
+		hi = to
+	}
+	return min(lo, hi), hi
+}
+
+func splitParagraphs(text string) []string {
+	var out []string
+	for _, p := range strings.Split(text, "\n\n") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func sameText(p string, names ...string) bool {
+	norm := func(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), " ")) }
+	for _, n := range names {
+		if n != "" && norm(p) == norm(n) {
+			return true
+		}
+	}
+	return false
+}
+
+func sha(s string) string {
+	h := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(h[:])
+}
+
+func readJSON(path string, v any) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, v)
+}
+
+func writeJSON(path string, v any) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	raw, err := json.MarshalIndent(v, "", " ")
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
