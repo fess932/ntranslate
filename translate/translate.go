@@ -37,6 +37,10 @@ type Translator struct {
 	Review bool
 	// Log, when set, is told about every attempt.
 	Log func(format string, args ...any)
+	// Progress, when set, is told what is being done, piece by piece.
+	Progress func(Step)
+
+	current Step
 }
 
 // New returns a translator with defaults that suit a 12B model.
@@ -70,7 +74,9 @@ func (t *Translator) Translate(ctx context.Context, ch Chapter) (*Result, error)
 		g = &glossary.Glossary{}
 	}
 	res := &Result{}
-	for _, piece := range split(ch.Paragraphs, t.PieceChars) {
+	pieces := split(ch.Paragraphs, t.PieceChars)
+	for i, piece := range pieces {
+		t.current = Step{Stage: StageTranslate, Piece: i + 1, Pieces: len(pieces), Paragraphs: len(ch.Paragraphs)}
 		out, problems, err := t.piece(ctx, piece, g, ch.Context, res)
 		if err != nil {
 			return nil, err
@@ -108,6 +114,9 @@ func (t *Translator) piece(ctx context.Context, src []string, g *glossary.Glossa
 	var lastErr error
 	user := header + "Paragraphs (" + fmt.Sprint(len(src)) + "):\n" + srcJSON
 	for attempt := 1; attempt <= max(1, t.Attempts); attempt++ {
+		step := t.current
+		step.Attempt = attempt
+		t.Report(step)
 		var ans paragraphsAnswer
 		u, err := t.Model.JSON(ctx, translatePrompt, user, paragraphsSchema, &ans)
 		t.add(res, u)

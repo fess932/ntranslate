@@ -214,6 +214,7 @@ func (t *Translated) Next(ctx context.Context, bookID, editionID string, from, t
 }
 
 func (t *Translated) translate(ctx context.Context, bookID, editionID string, ci novel.ChapterInfo) error {
+	t.tr.Report(translate.Step{Stage: translate.StageDownload})
 	ch, err := t.src.Chapter(ctx, bookID, editionID, ci)
 	if err != nil {
 		return fmt.Errorf("download chapter %d: %w", ci.Index, err)
@@ -261,6 +262,7 @@ func (t *Translated) translate(ctx context.Context, bookID, editionID string, ci
 		rec.Name, out = out[0], out[1:]
 	}
 	rec.Paragraphs = out
+	t.tr.Report(translate.Step{Stage: translate.StageSave})
 	for _, p := range res.Problems {
 		rec.Problems = append(rec.Problems, p.String())
 	}
