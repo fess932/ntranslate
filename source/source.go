@@ -230,6 +230,24 @@ func (t *Translated) Retranslate(bookID, editionID string, ci novel.ChapterInfo)
 	return os.WriteFile(path+queuedSuffix, nil, 0o644)
 }
 
+// Made says what translated a chapter: the model, the version of ntranslate
+// ("" for chapters translated before versions were kept) and when, in RFC
+// 3339. ok is false for a chapter not translated yet.
+type Made struct {
+	Model      string
+	Translator string
+	At         string
+}
+
+// MadeBy reports what translated a chapter.
+func (t *Translated) MadeBy(bookID, editionID string, ci novel.ChapterInfo) (Made, bool) {
+	rec, ok := t.load(bookID, editionID, ci)
+	if !ok {
+		return Made{}, false
+	}
+	return Made{Model: rec.Model, Translator: rec.Translator, At: rec.TranslatedAt}, true
+}
+
 // IsQueued reports whether a chapter waits to be translated again.
 func (t *Translated) IsQueued(bookID, editionID string, ci novel.ChapterInfo) bool {
 	_, err := os.Stat(t.chapterPath(bookID, editionID, ci) + queuedSuffix)
@@ -397,7 +415,7 @@ func (t *Translated) translate(ctx context.Context, bookID, editionID string, ci
 	rec := record{
 		ID: ci.ID, Index: ci.Index, Volume: ci.Volume, Number: ci.Number,
 		OriginalName: ci.Name, SourceSHA: sha(strings.Join(paragraphs, "\n\n")),
-		Model: t.Model, TranslatedAt: time.Now().UTC().Format(time.RFC3339),
+		Model: t.Model, Translator: translate.Version(), TranslatedAt: time.Now().UTC().Format(time.RFC3339),
 	}
 	if name != "" {
 		rec.Name, out = out[0], out[1:]
@@ -601,6 +619,7 @@ type record struct {
 	Summary      string   `json:"summary,omitempty"`
 	SourceSHA    string   `json:"source_sha"`
 	Model        string   `json:"model"`
+	Translator   string   `json:"translator,omitempty"`
 	TranslatedAt string   `json:"translated_at"`
 }
 

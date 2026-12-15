@@ -341,3 +341,15 @@ func TestAChapterIsTranslatedWithWhatTheOnesBeforeItSettled(t *testing.T) {
 		}
 	}
 }
+
+func TestAChapterRecordsWhatTranslatedIt(t *testing.T) {
+	tr, f := newTranslated(t, 1)
+	tr.Model = "gemma-test"
+	if _, err := tr.Next(context.Background(), "book", "", 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	made, ok := tr.MadeBy("book", "", f.chapters[0])
+	if !ok || made.Model != "gemma-test" || made.At == "" || made.Translator != translate.Version() {
+		t.Errorf("made %+v, %v", made, ok)
+	}
+}
