@@ -21,6 +21,7 @@ FORM
 
 NAMES AND TERMS
 - Use the glossary exactly, declined as Russian grammar requires. Never use a different spelling of a glossary name.
+- A glossary entry is for the word where it is that name or term. The same word in its everyday sense is translated by sense: "Roger that" over a radio is «Принято» even if a Roger is in the glossary, "Meh, fine" is «Ладно».
 - Names not in the glossary: practical transcription by pronunciation (Ashford = Эшфорд), not letter-by-letter.
 
 OUTPUT

@@ -84,7 +84,7 @@ func termProblems(n int, src, out string, terms []glossary.Entry) []Problem {
 		}
 		for _, st := range e.StemsOf() {
 			if !strings.Contains(lowT, st) {
-				ps = append(ps, Problem{n, fmt.Sprintf("glossary: %q must be translated as %q", e.Source, e.Target)})
+				ps = append(ps, Problem{n, fmt.Sprintf("glossary: %q must be translated as %q where it is that name or term", e.Source, e.Target)})
 				break
 			}
 		}
