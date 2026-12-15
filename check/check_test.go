@@ -20,11 +20,15 @@ func TestCleanTranslationPasses(t *testing.T) {
 		"Additionally, his left hand held an S&W SD9 with an attached trace light, which Felix Ariel used to play with his kittens.",
 		"*SPLASH*",
 		`"THROW HIM IN THE DUNGEON!"`,
+		"---",
+		"* * *",
 	}
 	out := []string{
 		"Кроме того, в левой руке он держал S&W SD9 с тактическим фонарём, которым Феликс Ариэль обычно играл со своими котятами.",
 		"*ПЛЮХ*",
 		"— БРОСЬТЕ ЕГО В ТЕМНИЦУ!",
+		"— — —",
+		"* * *",
 	}
 	terms := []glossary.Entry{{Source: "Felix Ariel", Target: "Феликс Ариэль"}}
 	if ps := Translation(src, out, terms); len(ps) > 0 {

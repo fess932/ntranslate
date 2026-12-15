@@ -53,7 +53,7 @@ func Translation(src, out []string, terms []glossary.Entry) []Problem {
 		if strings.Count(t, "«") != strings.Count(t, "»") {
 			ps = append(ps, Problem{n, "unbalanced quotation marks «»"})
 		}
-		if strings.HasSuffix(t, "—") || strings.HasSuffix(t, "-") {
+		if (strings.HasSuffix(t, "—") || strings.HasSuffix(t, "-")) && !isSeparator(t) {
 			ps = append(ps, Problem{n, "ends with a dangling dash"})
 		}
 		ps = append(ps, termProblems(n, s, t, terms)...)
@@ -90,6 +90,14 @@ func termProblems(n int, src, out string, terms []glossary.Entry) []Problem {
 		}
 	}
 	return ps
+}
+
+// isSeparator reports a line of dashes, stars or the like that marks a scene
+// break, such as "---" translated as "— — —".
+func isSeparator(s string) bool {
+	return strings.TrimFunc(s, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsPunct(r) || unicode.IsSymbol(r)
+	}) == ""
 }
 
 func hasCJK(s string) bool {
