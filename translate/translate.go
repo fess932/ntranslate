@@ -54,6 +54,11 @@ type Chapter struct {
 	Glossary   *glossary.Glossary
 	// Context is what happened before: a summary of the previous chapters.
 	Context string
+	// Memory is what earlier chapters already translated; each piece is shown
+	// the Examples pairs most like it.
+	Memory []Pair
+	// Before is the end of the previous chapter, shown to the first piece.
+	Before []Pair
 }
 
 // Result is the translation and what is still wrong with it after every
@@ -74,10 +79,13 @@ func (t *Translator) Translate(ctx context.Context, ch Chapter) (*Result, error)
 		g = &glossary.Glossary{}
 	}
 	res := &Result{}
+	mem := newMemory(ch.Memory)
+	before := ch.Before
 	pieces := split(ch.Paragraphs, t.PieceChars)
 	for i, piece := range pieces {
 		t.current = Step{Stage: StageTranslate, Piece: i + 1, Pieces: len(pieces), Paragraphs: len(ch.Paragraphs)}
-		out, problems, err := t.fitted(ctx, piece, g, ch.Context, res)
+		extra := contextBlock(ch.Context) + examplesBlock(mem.like(piece, Examples)) + beforeBlock(before)
+		out, problems, err := t.fitted(ctx, piece, g, extra, res)
 		if err != nil {
 			return nil, err
 		}
@@ -88,6 +96,7 @@ func (t *Translator) Translate(ctx context.Context, ch Chapter) (*Result, error)
 			res.Problems = append(res.Problems, p)
 		}
 		res.Paragraphs = append(res.Paragraphs, out...)
+		before = tail(piece, out, Overlap)
 	}
 	return res, nil
 }
@@ -107,18 +116,18 @@ var paragraphsSchema = map[string]any{
 // fitted translates a piece and, when the model keeps losing or merging
 // paragraphs in it, translates its halves apart: a shorter request keeps the
 // count straight, and a chapter never stalls on one stubborn piece.
-func (t *Translator) fitted(ctx context.Context, src []string, g *glossary.Glossary, story string, res *Result) ([]string, []check.Problem, error) {
-	out, problems, err := t.piece(ctx, src, g, story, res)
+func (t *Translator) fitted(ctx context.Context, src []string, g *glossary.Glossary, extra string, res *Result) ([]string, []check.Problem, error) {
+	out, problems, err := t.piece(ctx, src, g, extra, res)
 	if !errors.Is(err, errParagraphCount) || len(src) < 2 {
 		return out, problems, err
 	}
 	t.logf("piece of %d paragraphs never kept its count; translating its halves", len(src))
 	half := len(src) / 2
-	a, pa, err := t.fitted(ctx, src[:half], g, story, res)
+	a, pa, err := t.fitted(ctx, src[:half], g, extra, res)
 	if err != nil {
 		return nil, nil, err
 	}
-	b, pb, err := t.fitted(ctx, src[half:], g, story, res)
+	b, pb, err := t.fitted(ctx, src[half:], g, extra, res)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -133,9 +142,9 @@ func (t *Translator) fitted(ctx context.Context, src []string, g *glossary.Gloss
 
 var errParagraphCount = errors.New("translate: the model never returned the right number of paragraphs")
 
-func (t *Translator) piece(ctx context.Context, src []string, g *glossary.Glossary, story string, res *Result) ([]string, []check.Problem, error) {
+func (t *Translator) piece(ctx context.Context, src []string, g *glossary.Glossary, extra string, res *Result) ([]string, []check.Problem, error) {
 	terms := g.Find(strings.Join(src, "\n"))
-	header := glossaryBlock(terms) + contextBlock(story)
+	header := glossaryBlock(terms) + extra
 	srcJSON := mustJSON(src)
 
 	var best []string

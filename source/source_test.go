@@ -302,3 +302,42 @@ func TestLockingAFormQueuesTheChaptersThatUseAnother(t *testing.T) {
 		t.Errorf("an asked-for recheck queued %d, %v; want 1", n, err)
 	}
 }
+
+type storyModel struct{ users []string }
+
+func (m *storyModel) JSON(ctx context.Context, sys, user string, schema map[string]any, out any) (llm.Usage, error) {
+	if _, ok := schema["properties"].(map[string]any)["summary"]; ok {
+		return llm.Usage{}, json.Unmarshal([]byte(`{"summary":"Феликс (он) куда-то шёл."}`), out)
+	}
+	if _, ok := schema["properties"].(map[string]any)["paragraphs"]; ok {
+		m.users = append(m.users, user)
+	}
+	return echoModel{}.JSON(ctx, sys, user, schema, out)
+}
+
+func TestAChapterIsTranslatedWithWhatTheOnesBeforeItSettled(t *testing.T) {
+	ctx := context.Background()
+	tr, f := newTranslated(t, 2)
+	m := &storyModel{}
+	tr.tr = translate.New(m)
+	for range 2 {
+		if _, err := tr.Next(ctx, "book", "", 0, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec, _ := tr.load("book", "", f.chapters[0])
+	if rec.Summary != "Феликс (он) куда-то шёл." {
+		t.Errorf("chapter 1 kept no summary: %q", rec.Summary)
+	}
+	second := m.users[len(m.users)-1]
+	for _, want := range []string{
+		"Story so far:\nФеликс (он) куда-то шёл.",
+		"EN: Part 1\nRU: ру Part 1",
+		"text just before these paragraphs",
+		"EN: He walked 1. Read on site.com\nRU: ру Он шёл 1. Read on site.com",
+	} {
+		if !strings.Contains(second, want) {
+			t.Errorf("chapter 2 is not shown %q:\n%s", want, second)
+		}
+	}
+}

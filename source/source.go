@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -385,7 +386,10 @@ func (t *Translated) translate(ctx context.Context, bookID, editionID string, ci
 		return err
 	}
 	name := strings.TrimSpace(ci.Name)
-	res, err := t.tr.Translate(ctx, translate.Chapter{Paragraphs: input, Glossary: g})
+	memory, before, story := t.earlier(bookID, editionID, ci)
+	res, err := t.tr.Translate(ctx, translate.Chapter{
+		Paragraphs: input, Glossary: g, Memory: memory, Before: before, Context: story,
+	})
 	if err != nil {
 		return fmt.Errorf("translate chapter %d: %w", ci.Index, err)
 	}
@@ -399,11 +403,100 @@ func (t *Translated) translate(ctx context.Context, bookID, editionID string, ci
 		rec.Name, out = out[0], out[1:]
 	}
 	rec.Paragraphs = out
+	rec.Summary = t.tr.Summarize(ctx, out)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	t.tr.Report(translate.Step{Stage: translate.StageSave})
 	for _, p := range res.Problems {
 		rec.Problems = append(rec.Problems, p.String())
 	}
 	return writeJSON(t.chapterPath(bookID, editionID, ci), rec)
+}
+
+// StoryChapters is how many summaries of the chapters before one go into
+// its Context.
+const StoryChapters = 3
+
+// earlier gathers what the chapters translated before ci give its
+// translation: their paragraph pairs as memory, the end of the chapter right
+// before it, and the summaries of the last few. A chapter queued again still
+// has text nobody should copy, so it gives no pairs, and neither does a
+// paragraph a check found fault with. Originals are read only from what was
+// kept.
+func (t *Translated) earlier(bookID, editionID string, ci novel.ChapterInfo) (memory, before []translate.Pair, story string) {
+	all, err := t.original(context.Background(), bookID, editionID, false)
+	if err != nil {
+		return nil, nil, ""
+	}
+	var summaries []string
+	for i, c := range all {
+		if c.Index == ci.Index && c.ID == ci.ID {
+			break
+		}
+		rec, ok := t.load(bookID, editionID, c)
+		if !ok {
+			continue
+		}
+		next := i+1 < len(all) && all[i+1].Index == ci.Index && all[i+1].ID == ci.ID
+		if rec.Summary != "" {
+			summaries = append(summaries, rec.Summary)
+		}
+		if t.IsQueued(bookID, editionID, c) {
+			continue
+		}
+		pairs := t.pairs(bookID, editionID, c, rec)
+		if next && len(pairs) > 0 {
+			before = pairs[max(0, len(pairs)-translate.Overlap):]
+		}
+		bad := faultyParagraphs(rec.Problems)
+		for i, p := range pairs {
+			if !bad[i+1] {
+				memory = append(memory, p)
+			}
+		}
+	}
+	if n := len(summaries); n > StoryChapters {
+		summaries = summaries[n-StoryChapters:]
+	}
+	return memory, before, strings.Join(summaries, "\n")
+}
+
+var faultyParagraph = regexp.MustCompile(`^paragraph (\d+): `)
+
+func faultyParagraphs(problems []string) map[int]bool {
+	bad := map[int]bool{}
+	for _, p := range problems {
+		if m := faultyParagraph.FindStringSubmatch(p); m != nil {
+			n, _ := strconv.Atoi(m[1])
+			bad[n] = true
+		}
+	}
+	return bad
+}
+
+func (t *Translated) pairs(bookID, editionID string, ci novel.ChapterInfo, rec record) []translate.Pair {
+	raw, err := os.ReadFile(t.originalPath(bookID, editionID, ci))
+	if err != nil {
+		return nil
+	}
+	ch, err := t.src.DecodeChapter(raw)
+	if err != nil {
+		return nil
+	}
+	_, input := chapterInput(ch, ci)
+	out := rec.Paragraphs
+	if strings.TrimSpace(ci.Name) != "" {
+		out = append([]string{rec.Name}, out...)
+	}
+	if len(out) != len(input) {
+		return nil
+	}
+	pairs := make([]translate.Pair, len(input))
+	for i := range input {
+		pairs[i] = translate.Pair{EN: input[i], RU: out[i]}
+	}
+	return pairs
 }
 
 // chapterInput is the chapter's text without a heading repeated as its first
@@ -505,6 +598,7 @@ type record struct {
 	OriginalName string   `json:"original_name"`
 	Paragraphs   []string `json:"paragraphs"`
 	Problems     []string `json:"problems,omitempty"`
+	Summary      string   `json:"summary,omitempty"`
 	SourceSHA    string   `json:"source_sha"`
 	Model        string   `json:"model"`
 	TranslatedAt string   `json:"translated_at"`

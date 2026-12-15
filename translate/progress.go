@@ -7,6 +7,7 @@ const (
 	StageDownload  Stage = "download"
 	StageTerms     Stage = "terms"
 	StageTranslate Stage = "translate"
+	StageSummary   Stage = "summary"
 	StageSave      Stage = "save"
 )
 

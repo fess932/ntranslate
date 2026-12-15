@@ -21,9 +21,10 @@ const MaxCandidates = 40
 
 type termsAnswer struct {
 	Terms []struct {
-		EN   string `json:"en"`
-		RU   string `json:"ru"`
-		Kind string `json:"kind"`
+		EN     string `json:"en"`
+		RU     string `json:"ru"`
+		Kind   string `json:"kind"`
+		Gender string `json:"gender"`
 	} `json:"terms"`
 }
 
@@ -33,9 +34,10 @@ var termsSchema = map[string]any{
 		"terms": map[string]any{"type": "array", "items": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"en":   map[string]any{"type": "string"},
-				"ru":   map[string]any{"type": "string"},
-				"kind": map[string]any{"type": "string"},
+				"en":     map[string]any{"type": "string"},
+				"ru":     map[string]any{"type": "string"},
+				"kind":   map[string]any{"type": "string"},
+				"gender": map[string]any{"type": "string"},
 			},
 			"required": []string{"en", "ru", "kind"},
 		}},
@@ -94,6 +96,9 @@ func (t *Translator) newTerms(ctx context.Context, paragraphs []string, g *gloss
 		}
 		delete(want, strings.ToLower(src))
 		e := glossary.Entry{Source: src, Target: ru, Kind: a.Kind}
+		if g := strings.ToLower(strings.TrimSpace(a.Gender)); a.Kind == "person" && (g == "male" || g == "female") {
+			e.Note = g
+		}
 		g.Entries = append(g.Entries, e)
 		added = append(added, e)
 	}

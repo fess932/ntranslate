@@ -163,3 +163,62 @@ func TestCheckGlossaryGoesThroughEveryUncheckedEntryInBatches(t *testing.T) {
 		t.Error("a locked entry was sent for checking")
 	}
 }
+
+func TestMemoryPicksThePairsSharingRareWords(t *testing.T) {
+	m := newMemory([]Pair{
+		{EN: "He walked home.", RU: "Он пошёл домой."},
+		{EN: "The Liberty Scanner beeped at him.", RU: "Сканер Свободы пискнул."},
+		{EN: "He walked to the shop.", RU: "Он пошёл в магазин."},
+		{EN: strings.Repeat("long ", 200), RU: "длинный"},
+	})
+	got := m.like([]string{"The Liberty Scanner found nothing, so he walked on."}, 1)
+	if len(got) != 1 || got[0].RU != "Сканер Свободы пискнул." {
+		t.Fatalf("picked %+v; the pair sharing the rare words must come first", got)
+	}
+	if len(m.pairs) != 3 {
+		t.Errorf("kept %d pairs; a paragraph too long to be worth its tokens is left out", len(m.pairs))
+	}
+}
+
+type promptRecorder struct{ users []string }
+
+func (r *promptRecorder) JSON(_ context.Context, _, user string, _ map[string]any, out any) (llm.Usage, error) {
+	r.users = append(r.users, user)
+	i := strings.LastIndex(user, "):\n")
+	var src []string
+	if err := json.Unmarshal([]byte(user[i+3:]), &src); err != nil {
+		return llm.Usage{}, err
+	}
+	for k := range src {
+		src[k] = "ру " + src[k]
+	}
+	raw, _ := json.Marshal(map[string]any{"paragraphs": src})
+	return llm.Usage{}, json.Unmarshal(raw, out)
+}
+
+func TestEachPieceSeesExamplesTheTextBeforeItAndTheStory(t *testing.T) {
+	rec := &promptRecorder{}
+	tr := New(rec)
+	tr.PieceChars, tr.Attempts = 30, 1
+	_, err := tr.Translate(context.Background(), Chapter{
+		Paragraphs: []string{"Felix bought a Garand rifle.", "Then he went to sleep."},
+		Context:    "Феликс (он) попал в мир магов.",
+		Memory:     []Pair{{EN: "The Garand jammed.", RU: "Гаранд заклинило."}},
+		Before:     []Pair{{EN: "End of the last chapter.", RU: "Конец прошлой главы."}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.users) != 2 {
+		t.Fatalf("%d requests, want one per piece", len(rec.users))
+	}
+	first, second := rec.users[0], rec.users[1]
+	for _, want := range []string{"Феликс (он) попал", "RU: Гаранд заклинило.", "RU: Конец прошлой главы."} {
+		if !strings.Contains(first, want) {
+			t.Errorf("the first piece is not shown %q:\n%s", want, first)
+		}
+	}
+	if !strings.Contains(second, "EN: Felix bought a Garand rifle.\nRU: ру Felix bought a Garand rifle.") || strings.Contains(second, "Конец прошлой главы") {
+		t.Errorf("the second piece must see the piece before it, not the last chapter:\n%s", second)
+	}
+}
