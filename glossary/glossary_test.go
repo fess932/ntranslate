@@ -62,6 +62,8 @@ func TestCollisionsFindTwoThingsWithOneTranslation(t *testing.T) {
 		{Source: "Chornobyl", Target: "Чернобыль"},
 		{Source: "Fire Breath", Target: "Огненное Дыхание"},
 		{Source: "Flame Breath", Target: "Огненное Дыхание"},
+		{Source: "Jox", Target: "Джокс"},
+		{Source: "Joxonu", Target: "Джоксону"},
 	}}
 	got := g.Collisions()
 	if len(got) != 1 || len(got[0]) != 3 || got[0][0].Source != "Liberty" {
@@ -110,5 +112,22 @@ func TestAFleetingVowelStillMatches(t *testing.T) {
 	}
 	if st := stem("феликс"); st != "феликс" {
 		t.Errorf("stem of a name changed: %q", st)
+	}
+}
+
+func TestMismatchesFindANameSpelledTwoWays(t *testing.T) {
+	g := &Glossary{Entries: []Entry{
+		{Source: "Joxonu", Target: "Джоксону", Kind: "person"},
+		{Source: "Joxonu's Research", Target: "Исследования Джохону"},
+		{Source: "Jox", Target: "Джокс", Kind: "person"},
+		{Source: "Taylor Jox", Target: "Тейлор Джокс", Kind: "person"},
+		{Source: "Freedom", Target: "Свобода"},
+		{Source: "Freedom System", Target: "Система Свободы"},
+		{Source: "Magic", Target: "Магия"},
+		{Source: "Magic Research Book", Target: "Магическая книга исследований"},
+	}}
+	got := g.Mismatches()
+	if len(got) != 1 || got[0][0].Source != "Joxonu" || got[0][1].Source != "Joxonu's Research" {
+		t.Fatalf("mismatches %+v", got)
 	}
 }

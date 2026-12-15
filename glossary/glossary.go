@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -237,7 +238,7 @@ func (g *Glossary) Collisions() [][]Entry {
 			sources[strings.ToLower(e.Source)] = true
 			groups[e.Group] = true
 		}
-		if len(sources) > 1 && (len(groups) > 1 || groups[""]) && hasUnrelated(sources) {
+		if len(sources) > 1 && (len(groups) > 1 || groups[""]) && hasUnrelated(sources) && oneFormForUnrelated(es) {
 			out = append(out, es)
 		}
 	}
@@ -284,7 +285,35 @@ func englishWords(s string) []string {
 	return out
 }
 
-func editDistance(a, b string) int {
+// oneFormForUnrelated says whether two entries with unrelated sources have the
+// same Russian form, a case ending apart. Sharing a stem is not enough:
+// Джокс and Джоксону stem alike and are two people.
+func oneFormForUnrelated(es []Entry) bool {
+	for i, a := range es {
+		for _, b := range es[i+1:] {
+			if !related(strings.ToLower(a.Source), strings.ToLower(b.Source)) && sameForm(a.Target, b.Target) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func sameForm(a, b string) bool {
+	x, y := strings.Fields(strings.ToLower(a)), strings.Fields(strings.ToLower(b))
+	if len(x) != len(y) {
+		return false
+	}
+	for i := range x {
+		if editDistance(x[i], y[i]) > 2 {
+			return false
+		}
+	}
+	return true
+}
+
+func editDistance(sa, sb string) int {
+	a, b := []rune(sa), []rune(sb)
 	prev := make([]int, len(b)+1)
 	for j := range prev {
 		prev[j] = j
@@ -333,4 +362,30 @@ func stem(word string) string {
 		r = r[:n-2]
 	}
 	return string(r)
+}
+
+// Mismatches lists pairs where one entry's source holds another's whole while
+// its target lacks that entry's form: Joxonu → Джоксону, but Joxonu's Research
+// → Исследования Джохону. The first of a pair is the inner entry.
+func (g *Glossary) Mismatches() [][2]Entry {
+	var out [][2]Entry
+	for _, inner := range g.Entries {
+		stems := inner.StemsOf()
+		if len(stems) == 0 {
+			continue
+		}
+		for _, outer := range g.Entries {
+			if strings.EqualFold(inner.Source, outer.Source) || !inner.Occurs(outer.Source) {
+				continue
+			}
+			words := strings.FieldsFunc(strings.ToLower(outer.Target), func(r rune) bool { return !isWordRune(r) })
+			for _, st := range stems {
+				if !slices.ContainsFunc(words, func(w string) bool { return strings.HasPrefix(w, st) }) {
+					out = append(out, [2]Entry{inner, outer})
+					break
+				}
+			}
+		}
+	}
+	return out
 }
