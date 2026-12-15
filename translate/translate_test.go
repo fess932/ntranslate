@@ -92,6 +92,50 @@ func TestPieceThatLosesAParagraphIsTranslatedInHalves(t *testing.T) {
 	}
 }
 
+type looping struct {
+	loops  func(user string) bool
+	limits []llm.Limits
+}
+
+func (l *looping) JSON(ctx context.Context, _, user string, _ map[string]any, out any) (llm.Usage, error) {
+	l.limits = append(l.limits, llm.LimitsOf(ctx))
+	if l.loops(user) {
+		return llm.Usage{}, fmt.Errorf("%w after 900 tokens", llm.ErrTruncated)
+	}
+	var src []string
+	_ = json.Unmarshal([]byte(user[strings.LastIndex(user, "):\n")+3:]), &src)
+	ru := make([]string, len(src))
+	for i, p := range src {
+		ru[i] = "RU " + p
+	}
+	raw, _ := json.Marshal(map[string]any{"paragraphs": ru})
+	return llm.Usage{}, json.Unmarshal(raw, out)
+}
+
+func TestAPieceTheModelLoopsOnIsCutShortThenSplitDownToSentences(t *testing.T) {
+	m := &looping{loops: func(user string) bool {
+		return strings.Contains(user, "Loop here.") && strings.Contains(user, "Fine too.") || strings.Contains(user, "Loop here. Fine too.")
+	}}
+	tr := New(m)
+	res, err := tr.Translate(context.Background(), Chapter{Paragraphs: []string{"Before.", "Loop here. Fine too."}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(res.Paragraphs, "|") != "RU Before.|RU Loop here. RU Fine too." {
+		t.Errorf("got %q", res.Paragraphs)
+	}
+	if m.limits[0].MaxTokens == 0 || m.limits[0].NoRepeats || !m.limits[1].NoRepeats || m.limits[1].Temperature == 0 {
+		t.Errorf("limits per attempt: %+v", m.limits)
+	}
+}
+
+func TestSentencesOf(t *testing.T) {
+	got := sentencesOf("He came. Did he? Yes! Then… nothing. Mr.Smith left")
+	if strings.Join(got, "|") != "He came.|Did he?|Yes!|Then…|nothing.|Mr.Smith left" {
+		t.Errorf("got %q", got)
+	}
+}
+
 func TestTermsCheckFixesDropsAndSettles(t *testing.T) {
 	m := &scripted{answers: []any{
 		map[string]any{"terms": []map[string]string{

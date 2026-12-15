@@ -119,10 +119,18 @@ var paragraphsSchema = map[string]any{
 // count straight, and a chapter never stalls on one stubborn piece.
 func (t *Translator) fitted(ctx context.Context, src []string, g *glossary.Glossary, extra string, res *Result) ([]string, []check.Problem, error) {
 	out, problems, err := t.piece(ctx, src, g, extra, res)
-	if !errors.Is(err, errParagraphCount) || len(src) < 2 {
+	looped := errors.Is(err, llm.ErrTruncated)
+	if looped && len(src) == 1 {
+		return t.bySentence(ctx, src[0], g, extra, res, err)
+	}
+	if !errors.Is(err, errParagraphCount) && !looped || len(src) < 2 {
 		return out, problems, err
 	}
-	t.logf("piece %d/%d: %d paragraphs never kept their count; translating its halves", t.current.Piece, t.current.Pieces, len(src))
+	if looped {
+		t.logf("piece %d/%d: the model kept repeating itself on %d paragraphs; translating its halves", t.current.Piece, t.current.Pieces, len(src))
+	} else {
+		t.logf("piece %d/%d: %d paragraphs never kept their count; translating its halves", t.current.Piece, t.current.Pieces, len(src))
+	}
 	half := len(src) / 2
 	a, pa, err := t.fitted(ctx, src[:half], g, extra, res)
 	if err != nil {
@@ -143,6 +151,48 @@ func (t *Translator) fitted(ctx context.Context, src []string, g *glossary.Gloss
 
 var errParagraphCount = errors.New("translate: the model never returned the right number of paragraphs")
 
+// bySentence is the last resort for one paragraph the model keeps looping on:
+// its sentences go as a list of their own and come back joined.
+func (t *Translator) bySentence(ctx context.Context, para string, g *glossary.Glossary, extra string, res *Result, err error) ([]string, []check.Problem, error) {
+	sentences := sentencesOf(para)
+	if len(sentences) < 2 {
+		return nil, nil, err
+	}
+	t.logf("piece %d/%d: the model kept repeating itself on one paragraph; translating its %d sentences", t.current.Piece, t.current.Pieces, len(sentences))
+	out, problems, err := t.fitted(ctx, sentences, g, extra, res)
+	if err != nil {
+		return nil, nil, err
+	}
+	for i := range problems {
+		problems[i].Paragraph = min(problems[i].Paragraph, 1)
+	}
+	return []string{strings.Join(out, " ")}, problems, nil
+}
+
+func sentencesOf(para string) []string {
+	var out []string
+	r := []rune(para)
+	start := 0
+	for i := 0; i+1 < len(r); i++ {
+		if strings.ContainsRune(".!?…", r[i]) && r[i+1] == ' ' {
+			if s := strings.TrimSpace(string(r[start : i+1])); s != "" {
+				out = append(out, s)
+			}
+			start = i + 1
+		}
+	}
+	if s := strings.TrimSpace(string(r[start:])); s != "" {
+		out = append(out, s)
+	}
+	return out
+}
+
+// answerTokens is how long an answer to src may grow: about three times what
+// a translation takes, so a model caught repeating itself is stopped early.
+func answerTokens(srcJSON string) int {
+	return utf8.RuneCountInString(srcJSON)*3/4 + 512
+}
+
 func (t *Translator) piece(ctx context.Context, src []string, g *glossary.Glossary, extra string, res *Result) ([]string, []check.Problem, error) {
 	terms := g.Find(strings.Join(src, "\n"))
 	header := glossaryBlock(terms) + extra
@@ -152,13 +202,14 @@ func (t *Translator) piece(ctx context.Context, src []string, g *glossary.Glossa
 	var bestProblems []check.Problem
 	var lastErr error
 	user := header + "Paragraphs (" + fmt.Sprint(len(src)) + "):\n" + srcJSON
+	limits := llm.Limits{MaxTokens: answerTokens(srcJSON)}
 	for attempt := 1; attempt <= max(1, t.Attempts); attempt++ {
 		step := t.current
 		step.Attempt = attempt
 		t.Report(step)
 		var ans paragraphsAnswer
 		began := time.Now()
-		u, err := t.Model.JSON(ctx, translatePrompt, user, paragraphsSchema, &ans)
+		u, err := t.Model.JSON(llm.WithLimits(ctx, limits), translatePrompt, user, paragraphsSchema, &ans)
 		took := time.Since(began).Round(100 * time.Millisecond)
 		t.add(res, u)
 		if err != nil {
@@ -170,6 +221,9 @@ func (t *Translator) piece(ctx context.Context, src []string, g *glossary.Glossa
 			}
 			lastErr = err
 			t.logf("piece %d/%d attempt %d failed after %s: %v", step.Piece, step.Pieces, attempt, took, err)
+			if errors.Is(err, llm.ErrTruncated) {
+				limits.Temperature, limits.NoRepeats = 0.7, true
+			}
 			continue
 		}
 		out := ans.Paragraphs

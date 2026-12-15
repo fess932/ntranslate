@@ -54,6 +54,11 @@ type chatRequest struct {
 	Temperature     float64        `json:"temperature"`
 	ReasoningEffort string         `json:"reasoning_effort,omitempty"`
 	ResponseFormat  responseFormat `json:"response_format"`
+	MaxTokens       int            `json:"max_tokens,omitempty"`
+	// llama.cpp's DRY sampler; other servers ignore the fields.
+	DryMultiplier    float64 `json:"dry_multiplier,omitempty"`
+	DryBase          float64 `json:"dry_base,omitempty"`
+	DryAllowedLength int     `json:"dry_allowed_length,omitempty"`
 }
 
 type chatMessage struct {
@@ -147,6 +152,14 @@ func (c *Client) JSON(ctx context.Context, system, user string, schema map[strin
 	if !c.Think {
 		req.ReasoningEffort = "none"
 	}
+	l := LimitsOf(ctx)
+	req.MaxTokens = l.MaxTokens
+	if l.Temperature > 0 {
+		req.Temperature = l.Temperature
+	}
+	if l.NoRepeats {
+		req.DryMultiplier, req.DryBase, req.DryAllowedLength = 0.8, 1.75, 3
+	}
 	body, err := json.Marshal(req)
 	if err != nil {
 		return Usage{}, err
@@ -187,10 +200,18 @@ func (c *Client) JSON(ctx context.Context, system, user string, schema map[strin
 		Reasoning:  cr.Usage.CompletionTokensDetails.ReasoningTokens,
 	}
 	if cr.Choices[0].FinishReason == "length" {
-		return u, ErrTruncated
+		return u, fmt.Errorf("%w after %d tokens, ending %q", ErrTruncated, u.Completion, ending(cr.Choices[0].Message.Content, 160))
 	}
 	if err := json.Unmarshal([]byte(cr.Choices[0].Message.Content), out); err != nil {
 		return u, fmt.Errorf("llm: answer is not the JSON asked for: %w", err)
 	}
 	return u, nil
+}
+
+func ending(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return "…" + string(r[len(r)-n:])
 }
