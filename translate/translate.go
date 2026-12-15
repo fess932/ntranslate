@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/fess932/ntranslate/check"
@@ -187,6 +188,31 @@ func sentencesOf(para string) []string {
 	return out
 }
 
+// squeezed cuts a run of one letter down to three: KAAAAAAAARRRRGH becomes
+// KAAARRRGH. A model cannot count a long run, and once it writes one it keeps
+// writing the same letter until it runs out of tokens.
+func squeezed(ps []string) []string {
+	out := make([]string, len(ps))
+	for i, p := range ps {
+		var b strings.Builder
+		var last rune
+		run := 0
+		for _, r := range p {
+			if unicode.IsLetter(r) && unicode.ToLower(r) == unicode.ToLower(last) {
+				run++
+			} else {
+				run = 1
+			}
+			last = r
+			if run <= 3 {
+				b.WriteRune(r)
+			}
+		}
+		out[i] = b.String()
+	}
+	return out
+}
+
 // answerTokens is how long an answer to src may grow: about three times what
 // a translation takes, so a model caught repeating itself is stopped early.
 func answerTokens(srcJSON string) int {
@@ -194,6 +220,7 @@ func answerTokens(srcJSON string) int {
 }
 
 func (t *Translator) piece(ctx context.Context, src []string, g *glossary.Glossary, extra string, res *Result) ([]string, []check.Problem, error) {
+	src = squeezed(src)
 	terms := g.Find(strings.Join(src, "\n"))
 	header := glossaryBlock(terms) + extra
 	srcJSON := mustJSON(src)
@@ -226,7 +253,7 @@ func (t *Translator) piece(ctx context.Context, src []string, g *glossary.Glossa
 			}
 			continue
 		}
-		out := ans.Paragraphs
+		out := squeezed(ans.Paragraphs)
 		if t.Review && len(out) == len(src) {
 			out = t.review(ctx, src, out, header, res)
 		}

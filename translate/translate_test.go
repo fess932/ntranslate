@@ -129,6 +129,20 @@ func TestAPieceTheModelLoopsOnIsCutShortThenSplitDownToSentences(t *testing.T) {
 	}
 }
 
+func TestALongRunOfOneLetterIsCutToThreeBothWays(t *testing.T) {
+	m := &scripted{answers: []any{map[string]any{"paragraphs": []string{"«КАААААААААААРРРРРГХ!» — взревел дракон. Ммм, ххх."}}}}
+	res, err := New(m).Translate(context.Background(), Chapter{Paragraphs: []string{`"KAAAAAAAARRRRRRRRGGGGGGGGGHHHHH!" the dragon roared. Mmm, Aaa, Book.`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(m.users[0], `KAAARRRGGGHHH!`) || !strings.Contains(m.users[0], "Book") {
+		t.Errorf("sent: %s", m.users[0])
+	}
+	if res.Paragraphs[0] != "— КАААРРРГХ! — взревел дракон. Ммм, ххх." {
+		t.Errorf("got %q", res.Paragraphs[0])
+	}
+}
+
 func TestSentencesOf(t *testing.T) {
 	got := sentencesOf("He came. Did he? Yes! Then… nothing. Mr.Smith left")
 	if strings.Join(got, "|") != "He came.|Did he?|Yes!|Then…|nothing.|Mr.Smith left" {
