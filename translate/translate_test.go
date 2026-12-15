@@ -238,3 +238,29 @@ func TestEveryPieceAttemptIsLogged(t *testing.T) {
 		}
 	}
 }
+
+func TestAWordTheChapterAlsoWritesInLowercaseIsNotATerm(t *testing.T) {
+	m := &scripted{answers: []any{
+		map[string]any{"terms": []map[string]string{
+			{"en": "King", "ru": "Король", "kind": "title"},
+			{"en": "Felix", "ru": "Феликс", "kind": "person"},
+			{"en": "Mana", "ru": "Мана", "kind": "system"},
+		}},
+		map[string]any{"issues": []any{}},
+	}}
+	g := &glossary.Glossary{Entries: []glossary.Entry{
+		{Source: "Fine", Target: "Изящный", Kind: "other"},
+		{Source: "Bed", Target: "Кровать", Kind: "item", Locked: true},
+	}}
+	paragraphs := []string{"\"Meh, fine.\" The King frowned at Felix.", "He slept on a king-size bed and felix snored.", "Then the Mana flowed."}
+	if _, err := New(m).Terms(context.Background(), paragraphs, g); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range g.Entries {
+		got = append(got, e.Source)
+	}
+	if strings.Join(got, ",") != "Bed,Felix,Mana" {
+		t.Errorf("glossary %v, want the locked Bed, Felix and Mana", got)
+	}
+}

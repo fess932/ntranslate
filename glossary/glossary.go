@@ -138,8 +138,12 @@ func (e Entry) Occurs(text string) bool {
 
 var names = map[string]bool{"": true, "person": true, "place": true, "organization": true, "organisation": true, "creature": true, "nickname": true}
 
+// IsName reports whether the entry names someone or something: a person,
+// place, organisation, creature or nickname. Its kind unknown, it counts as one.
+func (e Entry) IsName() bool { return names[e.Kind] }
+
 func (e Entry) caseFits(text, lower string, start, end int) bool {
-	if names[e.Kind] || strings.ContainsAny(e.Source, " -") || len(text) != len(lower) {
+	if e.IsName() || strings.ContainsAny(e.Source, " -") || len(text) != len(lower) {
 		return true
 	}
 	first, _ := utf8.DecodeRuneInString(e.Source)

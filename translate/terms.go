@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"unicode"
@@ -51,12 +52,28 @@ var termsSchema = map[string]any{
 // look at the entries the chapter uses that nobody has checked yet, the new
 // ones first, and fixes or drops the bad ones. It reports whether g changed.
 func (t *Translator) Terms(ctx context.Context, paragraphs []string, g *glossary.Glossary) (bool, error) {
+	dropped := t.dropOrdinary(paragraphs, g)
 	added, err := t.newTerms(ctx, paragraphs, g)
 	if err != nil {
-		return false, err
+		return dropped, err
 	}
 	checked, err := t.checkTerms(ctx, paragraphs, g, added)
-	return len(added) > 0 || checked, err
+	return dropped || len(added) > 0 || checked, err
+}
+
+func (t *Translator) dropOrdinary(paragraphs []string, g *glossary.Glossary) bool {
+	kept := g.Entries[:0]
+	dropped := false
+	for _, e := range g.Entries {
+		if !e.Locked && !e.IsName() && usedLowercase(e.Source, paragraphs) {
+			t.logf("glossary: dropped %s → %s (%s): the chapter writes it in lowercase, an ordinary word", e.Source, e.Target, e.Kind)
+			dropped = true
+			continue
+		}
+		kept = append(kept, e)
+	}
+	g.Entries = kept
+	return dropped
 }
 
 func (t *Translator) newTerms(ctx context.Context, paragraphs []string, g *glossary.Glossary) ([]glossary.Entry, error) {
@@ -99,6 +116,10 @@ func (t *Translator) newTerms(ctx context.Context, paragraphs []string, g *gloss
 		if g := strings.ToLower(strings.TrimSpace(a.Gender)); a.Kind == "person" && (g == "male" || g == "female") {
 			e.Note = g
 		}
+		if !e.IsName() && usedLowercase(src, paragraphs) {
+			t.logf("glossary: left out %s → %s (%s): the chapter also writes it in lowercase, an ordinary word", e.Source, e.Target, e.Kind)
+			continue
+		}
 		g.Entries = append(g.Entries, e)
 		added = append(added, e)
 	}
@@ -106,6 +127,23 @@ func (t *Translator) newTerms(ctx context.Context, paragraphs []string, g *gloss
 		t.logf("glossary: %s → %s (%s)", e.Source, e.Target, e.Kind)
 	}
 	return added, nil
+}
+
+func usedLowercase(word string, paragraphs []string) bool {
+	if strings.ContainsAny(word, " ") {
+		return false
+	}
+	lower := strings.ToLower(word)
+	if lower == word {
+		return false
+	}
+	re := regexp.MustCompile(`\b` + regexp.QuoteMeta(lower) + `\b`)
+	for _, p := range paragraphs {
+		if re.MatchString(p) {
+			return true
+		}
+	}
+	return false
 }
 
 func hasLatinOnly(s string) bool {
