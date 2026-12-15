@@ -174,9 +174,12 @@ func (t *Translated) DecodeChapter(raw []byte) (*novel.Chapter, error) {
 type Progress struct {
 	Translated int
 	Total      int
-	// Next is the position (1-based) of the next chapter to translate within
-	// the range asked for, or 0 when the range is done.
+	// Next is the position (1-based) of the next chapter to translate: a
+	// chapter queued to be translated again first, then the first untranslated
+	// one within the range asked for; 0 when there is nothing to do.
 	Next int
+	// Queued counts the chapters waiting to be translated again.
+	Queued int
 }
 
 // Progress reports translated chapters within positions from..to (to = 0
@@ -198,17 +201,58 @@ func (t *Translated) Progress(ctx context.Context, bookID, editionID string, fro
 			p.Next = i + 1
 		}
 	}
+	for i := len(all) - 1; i >= 0; i-- {
+		if t.IsQueued(bookID, editionID, all[i]) {
+			p.Queued++
+			p.Next = i + 1
+		}
+	}
 	return p, nil
 }
 
-// Next translates the first untranslated chapter within positions from..to
-// (to = 0 means to the end) and says which one it was; nil means there is
-// nothing left in the range. The chapter list is asked for afresh, so new
+// Retranslate queues a translated chapter to be translated anew, with
+// whatever the translator knows by then: a better glossary, prompt or model.
+// The old translation is served until the new one is written, so the chapter
+// never leaves a reader; Next takes queued chapters before untranslated ones.
+func (t *Translated) Retranslate(bookID, editionID string, ci novel.ChapterInfo) error {
+	path := t.chapterPath(bookID, editionID, ci)
+	if _, err := os.Stat(path); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("%w: %d", ErrNotTranslated, ci.Index)
+		}
+		return err
+	}
+	return os.WriteFile(path+queuedSuffix, nil, 0o644)
+}
+
+// IsQueued reports whether a chapter waits to be translated again.
+func (t *Translated) IsQueued(bookID, editionID string, ci novel.ChapterInfo) bool {
+	_, err := os.Stat(t.chapterPath(bookID, editionID, ci) + queuedSuffix)
+	return err == nil
+}
+
+const queuedSuffix = ".redo"
+
+// Next translates a chapter queued by Retranslate, or else the first
+// untranslated chapter within positions from..to (to = 0 means to the end),
+// and says which one it was; nil means there is nothing left to do. The chapter list is asked for afresh, so new
 // chapters published upstream are picked up.
 func (t *Translated) Next(ctx context.Context, bookID, editionID string, from, to int) (*novel.ChapterInfo, error) {
 	all, err := t.original(ctx, bookID, editionID, true)
 	if err != nil {
 		return nil, err
+	}
+	for _, ci := range all {
+		if !t.IsQueued(bookID, editionID, ci) {
+			continue
+		}
+		if err := t.translate(ctx, bookID, editionID, ci); err != nil {
+			return nil, err
+		}
+		if err := os.Remove(t.chapterPath(bookID, editionID, ci) + queuedSuffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		return &ci, nil
 	}
 	lo, hi := bounds(from, to, len(all))
 	for i := lo; i < hi; i++ {

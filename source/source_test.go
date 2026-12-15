@@ -3,6 +3,7 @@ package source
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -161,5 +162,67 @@ func TestDescriptionStoredAsHTMLComesBackPlain(t *testing.T) {
 	}
 	if got := plainDescription("Уже текст."); got != "Уже текст." {
 		t.Fatalf("plain text changed: %q", got)
+	}
+}
+
+type prefixModel string
+
+func (m prefixModel) JSON(ctx context.Context, sys, user string, schema map[string]any, out any) (llm.Usage, error) {
+	if _, ok := schema["properties"].(map[string]any)["paragraphs"]; !ok {
+		return echoModel{}.JSON(ctx, sys, user, schema, out)
+	}
+	i := strings.LastIndex(user, "):\n")
+	var src []string
+	if err := json.Unmarshal([]byte(user[i+3:]), &src); err != nil {
+		return llm.Usage{}, err
+	}
+	for k := range src {
+		src[k] = string(m) + " " + src[k]
+	}
+	raw, _ := json.Marshal(map[string]any{"paragraphs": src})
+	return llm.Usage{}, json.Unmarshal(raw, out)
+}
+
+func TestRetranslateServesTheOldTextUntilTheNewIsWritten(t *testing.T) {
+	ctx := context.Background()
+	tr, f := newTranslated(t, 3)
+	for range 2 {
+		if _, err := tr.Next(ctx, "book", "", 0, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tr.Retranslate("book", "", f.chapters[2]); !errors.Is(err, ErrNotTranslated) {
+		t.Fatalf("queueing an untranslated chapter: %v", err)
+	}
+	if err := tr.Retranslate("book", "", f.chapters[0]); err != nil {
+		t.Fatal(err)
+	}
+	if !tr.IsQueued("book", "", f.chapters[0]) {
+		t.Fatal("chapter 1 is not queued")
+	}
+	p, _ := tr.Progress(ctx, "book", "", 0, 0)
+	if p.Queued != 1 || p.Next != 1 || p.Translated != 2 {
+		t.Fatalf("progress %+v: the queued chapter must come first", p)
+	}
+	if list, _ := tr.Chapters(ctx, "book", ""); len(list) != 2 {
+		t.Fatalf("a queued chapter must stay listed, got %d chapters", len(list))
+	}
+	if ch, _ := tr.Chapter(ctx, "book", "", f.chapters[0]); !strings.Contains(ch.Content.PlainText(), "ру Он шёл 1.") {
+		t.Fatalf("the old translation is not served while queued: %q", ch.Content.PlainText())
+	}
+
+	tr.tr = translate.New(prefixModel("новый"))
+	ci, err := tr.Next(ctx, "book", "", 0, 0)
+	if err != nil || ci == nil || ci.Index != 1 {
+		t.Fatalf("next took %+v, %v; want the queued chapter 1", ci, err)
+	}
+	if tr.IsQueued("book", "", f.chapters[0]) {
+		t.Error("still queued after translating it again")
+	}
+	if ch, _ := tr.Chapter(ctx, "book", "", f.chapters[0]); !strings.Contains(ch.Content.PlainText(), "новый He walked 1.") {
+		t.Errorf("the new translation is not served: %q", ch.Content.PlainText())
+	}
+	if p, _ := tr.Progress(ctx, "book", "", 0, 0); p.Queued != 0 || p.Next != 3 {
+		t.Errorf("after the retranslation, progress %+v", p)
 	}
 }
