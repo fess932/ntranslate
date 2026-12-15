@@ -447,6 +447,9 @@ func unquoted(original, name string) string {
 	if strings.ContainsAny(original, "\"“”«»'") {
 		return name
 	}
+	if !strings.HasSuffix(original, ".") {
+		name = strings.TrimSuffix(name, ".")
+	}
 	if inner, ok := strings.CutPrefix(name, "«"); ok {
 		if inner, ok = strings.CutSuffix(inner, "»"); ok && !strings.ContainsAny(inner, "«»") {
 			return inner

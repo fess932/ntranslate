@@ -357,6 +357,7 @@ func TestAChapterRecordsWhatTranslatedIt(t *testing.T) {
 func TestTheModelsQuotesAroundAChapterNameComeOff(t *testing.T) {
 	for _, c := range []struct{ en, ru, want string }{
 		{"Florida Man Strikes Again!", "«Человек из Флориды снова в деле!»", "Человек из Флориды снова в деле!"},
+		{"Squatter Mistook Parliament for Mansion", "«Сквоттер принял парламент за особняк».", "Сквоттер принял парламент за особняк"},
 		{`"Roger That," Said Felix`, "«Принято», — сказал Феликс", "«Принято», — сказал Феликс"},
 		{"A «Quote» Inside", "«Цитата» внутри и «ещё»", "«Цитата» внутри и «ещё»"},
 	} {

@@ -71,3 +71,15 @@ func TestParagraphCountMismatch(t *testing.T) {
 		t.Fatalf("got %v", ps)
 	}
 }
+
+func TestASpeechCutOffInTheOriginalMayEndWithADash(t *testing.T) {
+	src := []string{`The guard sneered, "Know your place, pup! Otherwise—"`, "He stopped mid-"}
+	out := []string{"Охранник усмехнулся: — Знай своё место, щенок! Иначе —", "Он остановился на полу —"}
+	ps := Translation(src, out, nil)
+	if len(ps) != 0 {
+		t.Errorf("a cut-off line was flagged:\n%s", joined(ps))
+	}
+	if ps := Translation([]string{"He left."}, []string{"Он ушёл —"}, nil); len(ps) != 1 {
+		t.Errorf("a dash the original does not have was not flagged: %v", ps)
+	}
+}
