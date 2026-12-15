@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/fess932/novelkit/markup"
 	"github.com/fess932/novelkit/novel"
 
+	"github.com/fess932/ntranslate/glossary"
 	"github.com/fess932/ntranslate/llm"
 	"github.com/fess932/ntranslate/translate"
 )
@@ -258,5 +261,44 @@ func TestRetranslateReadsTheKeptOriginalAndCleansItAgain(t *testing.T) {
 	ch, _ := tr.Chapter(ctx, "book", "", f.chapters[0])
 	if text := ch.Content.PlainText(); !strings.Contains(text, "новый He walked 1.") || strings.Contains(text, "site.com") {
 		t.Errorf("the cleanup of today was not applied to the kept original: %q", text)
+	}
+}
+
+func TestLockingAFormQueuesTheChaptersThatUseAnother(t *testing.T) {
+	ctx := context.Background()
+	tr, f := newTranslated(t, 3)
+	f.chapters[0].Name = "Florida Man Returns"
+	for range 3 {
+		if _, err := tr.Next(ctx, "book", "", 0, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p, _ := tr.Progress(ctx, "book", "", 0, 0); p.Queued != 0 {
+		t.Fatalf("queued %d before anything was locked", p.Queued)
+	}
+	path := filepath.Join(tr.BookDir("book"), "glossary.json")
+	g, err := glossary.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.Entries = append(g.Entries, glossary.Entry{Source: "Florida Man", Target: "человек из Флориды", Locked: true})
+	if err := g.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	p, err := tr.Progress(ctx, "book", "", 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Queued != 1 || !tr.IsQueued("book", "", f.chapters[0]) {
+		t.Fatalf("progress %+v: only chapter 1 says «Флоридский мужик»", p)
+	}
+	if err := os.Remove(tr.chapterPath("book", "", f.chapters[0]) + queuedSuffix); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := tr.Progress(ctx, "book", "", 0, 0); p.Queued != 0 {
+		t.Errorf("an unchanged glossary queued %d chapters again", p.Queued)
+	}
+	if n, err := tr.Recheck(ctx, "book", ""); err != nil || n != 1 {
+		t.Errorf("an asked-for recheck queued %d, %v; want 1", n, err)
 	}
 }

@@ -140,6 +140,37 @@ func anyTaken(taken []bool, start, end int) bool {
 	return false
 }
 
+// Collisions are entries for different things that translate to the same
+// Russian: "Liberty" and "Freedom" both «Свобода». Entries sharing a Group
+// are one name and do not count. Each collision lists its entries.
+func (g *Glossary) Collisions() [][]Entry {
+	byTarget := map[string][]Entry{}
+	var order []string
+	for _, e := range g.Entries {
+		k := strings.Join(e.StemsOf(), " ")
+		if k == "" {
+			continue
+		}
+		if _, ok := byTarget[k]; !ok {
+			order = append(order, k)
+		}
+		byTarget[k] = append(byTarget[k], e)
+	}
+	var out [][]Entry
+	for _, k := range order {
+		es := byTarget[k]
+		sources, groups := map[string]bool{}, map[string]bool{}
+		for _, e := range es {
+			sources[strings.ToLower(e.Source)] = true
+			groups[e.Group] = true
+		}
+		if len(sources) > 1 && (len(groups) > 1 || groups[""]) {
+			out = append(out, es)
+		}
+	}
+	return out
+}
+
 // StemsOf is what a translation must contain for the entry to count as used:
 // each word of the target with its ending cut off, so every grammatical case
 // matches. Феликс → феликс, Серафина → серафин, Эшфорд → эшфорд.

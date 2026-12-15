@@ -29,6 +29,7 @@ import (
 	"github.com/fess932/novelkit/markup"
 	"github.com/fess932/novelkit/novel"
 
+	"github.com/fess932/ntranslate/check"
 	"github.com/fess932/ntranslate/glossary"
 	"github.com/fess932/ntranslate/llm"
 	"github.com/fess932/ntranslate/translate"
@@ -189,6 +190,9 @@ func (t *Translated) Progress(ctx context.Context, bookID, editionID string, fro
 	if err != nil {
 		return Progress{}, err
 	}
+	if err := t.recheckIfLockedChanged(bookID, editionID, all); err != nil {
+		return Progress{}, err
+	}
 	lo, hi := bounds(from, to, len(all))
 	t.mu.Lock()
 	t.starts[bookID+"|"+editionID] = lo
@@ -233,6 +237,92 @@ func (t *Translated) IsQueued(bookID, editionID string, ci novel.ChapterInfo) bo
 
 const queuedSuffix = ".redo"
 
+// Recheck queues for retranslation every translated chapter that does not use
+// the form of a locked glossary entry its original contains, and says how many
+// it queued. Locked entries were chosen by a person, so a form changed there
+// reaches the whole book; entries the model chose are left to new chapters.
+// Only kept originals are read: nothing is downloaded and the model is not
+// asked.
+func (t *Translated) Recheck(ctx context.Context, bookID, editionID string) (int, error) {
+	all, err := t.original(ctx, bookID, editionID, false)
+	if err != nil {
+		return 0, err
+	}
+	g, err := glossary.Load(filepath.Join(t.bookDir(bookID), "glossary.json"))
+	if err != nil {
+		return 0, fmt.Errorf("glossary: %w", err)
+	}
+	return t.recheck(bookID, editionID, all, g)
+}
+
+func (t *Translated) recheck(bookID, editionID string, all []novel.ChapterInfo, g *glossary.Glossary) (int, error) {
+	locked := &glossary.Glossary{}
+	for _, e := range g.Entries {
+		if e.Locked {
+			locked.Entries = append(locked.Entries, e)
+		}
+	}
+	if len(locked.Entries) == 0 {
+		return 0, nil
+	}
+	queued := 0
+	for _, ci := range all {
+		rec, ok := t.load(bookID, editionID, ci)
+		if !ok || t.IsQueued(bookID, editionID, ci) {
+			continue
+		}
+		raw, err := os.ReadFile(t.originalPath(bookID, editionID, ci))
+		if err != nil {
+			continue
+		}
+		ch, err := t.src.DecodeChapter(raw)
+		if err != nil {
+			continue
+		}
+		_, input := chapterInput(ch, ci)
+		out := rec.Paragraphs
+		if strings.TrimSpace(ci.Name) != "" {
+			out = append([]string{rec.Name}, out...)
+		}
+		terms := locked.Find(strings.Join(input, "\n\n"))
+		if len(check.Terms(input, out, terms)) == 0 {
+			continue
+		}
+		if err := t.Retranslate(bookID, editionID, ci); err != nil {
+			return queued, err
+		}
+		queued++
+	}
+	return queued, nil
+}
+
+// recheckIfLockedChanged runs a recheck once each time the locked entries of
+// the glossary change, remembering which ones it last checked against.
+func (t *Translated) recheckIfLockedChanged(bookID, editionID string, all []novel.ChapterInfo) error {
+	g, err := glossary.Load(filepath.Join(t.bookDir(bookID), "glossary.json"))
+	if err != nil {
+		return fmt.Errorf("glossary: %w", err)
+	}
+	var b strings.Builder
+	for _, e := range g.Entries {
+		if e.Locked {
+			fmt.Fprintf(&b, "%s\t%s\t%s\n", e.Source, e.Target, strings.Join(e.StemsOf(), " "))
+		}
+	}
+	sum := sha(b.String())
+	mark := filepath.Join(filepath.Dir(t.chapterPath(bookID, editionID, novel.ChapterInfo{ID: "x"})), "locked.sha")
+	if old, err := os.ReadFile(mark); err == nil && string(old) == sum {
+		return nil
+	}
+	if _, err := os.Stat(filepath.Dir(mark)); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if _, err := t.recheck(bookID, editionID, all, g); err != nil {
+		return err
+	}
+	return writeFile(mark, []byte(sum))
+}
+
 // Next translates a chapter queued by Retranslate, or else the first
 // untranslated chapter within positions from..to (to = 0 means to the end),
 // and says which one it was; nil means there is nothing left to do. The chapter list is asked for afresh, so new
@@ -273,10 +363,7 @@ func (t *Translated) translate(ctx context.Context, bookID, editionID string, ci
 	if err != nil {
 		return err
 	}
-	paragraphs := splitParagraphs(ch.Content.PlainText())
-	if len(paragraphs) > 0 && sameText(paragraphs[0], ci.Name, ci.Title()) {
-		paragraphs = paragraphs[1:]
-	}
+	paragraphs, input := chapterInput(ch, ci)
 	glossaryPath := filepath.Join(t.bookDir(bookID), "glossary.json")
 	g, err := glossary.Load(glossaryPath)
 	if err != nil {
@@ -298,10 +385,6 @@ func (t *Translated) translate(ctx context.Context, bookID, editionID string, ci
 		return err
 	}
 	name := strings.TrimSpace(ci.Name)
-	input := paragraphs
-	if name != "" {
-		input = append([]string{name}, paragraphs...)
-	}
 	res, err := t.tr.Translate(ctx, translate.Chapter{Paragraphs: input, Glossary: g})
 	if err != nil {
 		return fmt.Errorf("translate chapter %d: %w", ci.Index, err)
@@ -321,6 +404,21 @@ func (t *Translated) translate(ctx context.Context, bookID, editionID string, ci
 		rec.Problems = append(rec.Problems, p.String())
 	}
 	return writeJSON(t.chapterPath(bookID, editionID, ci), rec)
+}
+
+// chapterInput is the chapter's text without a heading repeated as its first
+// paragraph, and what goes to the translator: the chapter name, if any, then
+// that text.
+func chapterInput(ch *novel.Chapter, ci novel.ChapterInfo) (paragraphs, input []string) {
+	paragraphs = splitParagraphs(ch.Content.PlainText())
+	if len(paragraphs) > 0 && sameText(paragraphs[0], ci.Name, ci.Title()) {
+		paragraphs = paragraphs[1:]
+	}
+	input = paragraphs
+	if name := strings.TrimSpace(ci.Name); name != "" {
+		input = append([]string{name}, paragraphs...)
+	}
+	return paragraphs, input
 }
 
 // sourceChapter returns the original chapter. The site's response is kept

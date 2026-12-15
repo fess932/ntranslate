@@ -45,3 +45,18 @@ func TestStemsMatchEveryCase(t *testing.T) {
 		}
 	}
 }
+
+func TestCollisionsFindTwoThingsWithOneTranslation(t *testing.T) {
+	g := &Glossary{Entries: []Entry{
+		{Source: "Liberty", Target: "Свобода"},
+		{Source: "Freedom", Target: "Свобода"},
+		{Source: "freedom", Target: "свобода"},
+		{Source: "Felix", Target: "Феликс", Group: "felix"},
+		{Source: "Mr. Felix", Target: "Феликс", Group: "felix"},
+		{Source: "Freedom System", Target: "Система Свободы"},
+	}}
+	got := g.Collisions()
+	if len(got) != 1 || len(got[0]) != 3 || got[0][0].Source != "Liberty" {
+		t.Fatalf("collisions %+v, want Liberty and Freedom only", got)
+	}
+}

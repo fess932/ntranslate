@@ -56,16 +56,36 @@ func Translation(src, out []string, terms []glossary.Entry) []Problem {
 		if strings.HasSuffix(t, "—") || strings.HasSuffix(t, "-") {
 			ps = append(ps, Problem{n, "ends with a dangling dash"})
 		}
-		lowS, lowT := strings.ToLower(s), strings.ToLower(t)
-		for _, e := range terms {
-			if !containsWord(lowS, strings.ToLower(e.Source)) {
-				continue
-			}
-			for _, st := range e.StemsOf() {
-				if !strings.Contains(lowT, st) {
-					ps = append(ps, Problem{n, fmt.Sprintf("glossary: %q must be translated as %q", e.Source, e.Target)})
-					break
-				}
+		ps = append(ps, termProblems(n, s, t, terms)...)
+	}
+	return ps
+}
+
+// Terms checks only that out uses the glossary's forms for terms. A
+// translation whose paragraphs no longer line up with src is checked as one
+// text.
+func Terms(src, out []string, terms []glossary.Entry) []Problem {
+	if len(out) != len(src) {
+		return termProblems(0, strings.Join(src, "\n\n"), strings.Join(out, "\n\n"), terms)
+	}
+	var ps []Problem
+	for i := range src {
+		ps = append(ps, termProblems(i+1, src[i], out[i], terms)...)
+	}
+	return ps
+}
+
+func termProblems(n int, src, out string, terms []glossary.Entry) []Problem {
+	var ps []Problem
+	lowS, lowT := strings.ToLower(src), strings.ToLower(out)
+	for _, e := range terms {
+		if !containsWord(lowS, strings.ToLower(e.Source)) {
+			continue
+		}
+		for _, st := range e.StemsOf() {
+			if !strings.Contains(lowT, st) {
+				ps = append(ps, Problem{n, fmt.Sprintf("glossary: %q must be translated as %q", e.Source, e.Target)})
+				break
 			}
 		}
 	}
