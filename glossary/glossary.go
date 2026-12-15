@@ -369,14 +369,15 @@ func stem(word string) string {
 	return string(r)
 }
 
-// Mismatches lists pairs where one entry's source holds another's whole while
-// its target lacks that entry's form: Joxonu → Джоксону, but Joxonu's Research
+// Mismatches lists pairs where a name's source sits inside another entry's
+// while that entry's target lacks the name's form (other words change their
+// form inside a longer term, Земля → Земная Судьба, names do not): Joxonu → Джоксону, but Joxonu's Research
 // → Исследования Джохону. The first of a pair is the inner entry.
 func (g *Glossary) Mismatches() [][2]Entry {
 	var out [][2]Entry
 	for _, inner := range g.Entries {
 		stems := inner.StemsOf()
-		if len(stems) == 0 {
+		if len(stems) == 0 || inner.Kind != "person" && inner.Kind != "nickname" {
 			continue
 		}
 		for _, outer := range g.Entries {

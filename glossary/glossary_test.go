@@ -125,6 +125,8 @@ func TestMismatchesFindANameSpelledTwoWays(t *testing.T) {
 		{Source: "Freedom System", Target: "Система Свободы"},
 		{Source: "Magic", Target: "Магия"},
 		{Source: "Magic Research Book", Target: "Магическая книга исследований"},
+		{Source: "Earth", Target: "Земля", Kind: "place"},
+		{Source: "Earth Fate", Target: "Земная Судьба"},
 	}}
 	got := g.Mismatches()
 	if len(got) != 1 || got[0][0].Source != "Joxonu" || got[0][1].Source != "Joxonu's Research" {
