@@ -173,6 +173,39 @@ func (t *Translator) checkTerms(ctx context.Context, paragraphs []string, g *glo
 	if len(due) > MaxChecked {
 		due = due[:MaxChecked]
 	}
+	return t.checkEntries(ctx, due, paragraphs, g)
+}
+
+// CheckGlossary gives every unchecked entry its second look, MaxChecked at a
+// time, for a glossary built before entries were checked. It says how many
+// entries were looked at.
+func (t *Translator) CheckGlossary(ctx context.Context, g *glossary.Glossary) (int, error) {
+	looked := 0
+	for {
+		var due []glossary.Entry
+		for _, e := range g.Entries {
+			if !e.Checked && !e.Locked {
+				due = append(due, e)
+			}
+			if len(due) == MaxChecked {
+				break
+			}
+		}
+		if len(due) == 0 {
+			return looked, nil
+		}
+		checked, err := t.checkEntries(ctx, due, nil, g)
+		if err != nil {
+			return looked, err
+		}
+		if !checked {
+			return looked, fmt.Errorf("glossary check: the model gave no usable answer for %q and the entries after it", due[0].Source)
+		}
+		looked += len(due)
+	}
+}
+
+func (t *Translator) checkEntries(ctx context.Context, due []glossary.Entry, paragraphs []string, g *glossary.Glossary) (bool, error) {
 	if len(due) == 0 {
 		return false, nil
 	}

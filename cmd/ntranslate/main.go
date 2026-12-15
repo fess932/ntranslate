@@ -40,7 +40,11 @@ func run() error {
 	think := flag.Bool("think", false, "let the model think before answering (about 4x slower)")
 	review := flag.Bool("review", false, "second pass: the model checks its own translation")
 	showBrowser := flag.Bool("show-browser", false, "open a browser window, to pass a Cloudflare check by hand")
+	checkGlossary := flag.String("check-glossary", "", "give every unchecked entry of this glossary.json its second look, then exit")
 	flag.Parse()
+	if *checkGlossary != "" {
+		return checkWholeGlossary(*checkGlossary, *api, *model)
+	}
 	if flag.NArg() != 1 {
 		return errors.New("usage: ntranslate [flags] <link to a book or chapter>")
 	}
@@ -136,4 +140,23 @@ func splitParagraphs(text string) []string {
 		}
 	}
 	return out
+}
+
+func checkWholeGlossary(path, api, model string) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	g, err := glossary.Load(path)
+	if err != nil {
+		return err
+	}
+	tr := translate.New(llm.NewClient(api, model))
+	tr.Log = func(format string, args ...any) { fmt.Printf("  "+format+"\n", args...) }
+	looked, err := tr.CheckGlossary(ctx, g)
+	fmt.Printf("looked at %d entries, %d left\n", looked, len(g.Entries))
+	if looked > 0 {
+		if serr := g.Save(path); serr != nil {
+			return serr
+		}
+	}
+	return err
 }

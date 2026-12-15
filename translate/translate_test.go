@@ -3,6 +3,7 @@ package translate
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -125,5 +126,40 @@ func TestTermsCheckFixesDropsAndSettles(t *testing.T) {
 	}
 	if strings.Index(m.users[1], "Commander Cornelia") > strings.Index(m.users[1], `"en": "Ashford"`) {
 		t.Errorf("new entries are not checked first:\n%s", m.users[1])
+	}
+}
+
+func TestCheckGlossaryGoesThroughEveryUncheckedEntryInBatches(t *testing.T) {
+	var answers []any
+	for range 3 {
+		answers = append(answers, map[string]any{"problems": []map[string]string{}})
+	}
+	answers[0] = map[string]any{"problems": []map[string]string{{"en": "Learner", "action": "fix", "ru": "Ученик", "why": "meaning"}}}
+	m := &scripted{answers: answers}
+	g := &glossary.Glossary{Entries: []glossary.Entry{
+		{Source: "Florida Man", Target: "человек из Флориды", Locked: true},
+		{Source: "Felix", Target: "Феликс", Checked: true},
+	}}
+	g.Entries = append(g.Entries, glossary.Entry{Source: "Learner", Target: "Быстрообучающийся"})
+	for i := range MaxChecked + 5 {
+		g.Entries = append(g.Entries, glossary.Entry{Source: fmt.Sprintf("Term %d", i), Target: fmt.Sprintf("Термин %d", i)})
+	}
+	looked, err := New(m).CheckGlossary(context.Background(), g)
+	if err != nil || looked != MaxChecked+6 || len(m.users) != 2 {
+		t.Fatalf("looked %d in %d requests, err %v", looked, len(m.users), err)
+	}
+	for _, e := range g.Entries {
+		if !e.Checked && !e.Locked {
+			t.Errorf("left unchecked: %+v", e)
+		}
+		if e.Source == "Learner" && e.Target != "Ученик" {
+			t.Errorf("not fixed: %+v", e)
+		}
+		if e.Source == "Florida Man" && (e.Checked || e.Target != "человек из Флориды") {
+			t.Errorf("a locked entry was touched: %+v", e)
+		}
+	}
+	if strings.Contains(strings.Join(m.users, ""), `"en": "Florida Man"`) {
+		t.Error("a locked entry was sent for checking")
 	}
 }
