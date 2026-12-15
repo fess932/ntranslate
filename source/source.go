@@ -383,27 +383,9 @@ func (t *Translated) translate(ctx context.Context, bookID, editionID string, ci
 		return err
 	}
 	paragraphs, input := chapterInput(ch, ci)
-	glossaryPath := filepath.Join(t.bookDir(bookID), "glossary.json")
-	own, err := glossary.Load(glossaryPath)
+	g, err := t.settleTerms(ctx, bookID, paragraphs)
 	if err != nil {
-		return fmt.Errorf("glossary: %w", err)
-	}
-	shared, err := glossary.Load(t.sharedPath())
-	if err != nil {
-		return fmt.Errorf("shared glossary: %w", err)
-	}
-	g := own.With(shared)
-	changed, err := t.tr.Terms(ctx, paragraphs, g)
-	if errors.Is(err, llm.ErrUnavailable) || ctx.Err() != nil {
 		return err
-	}
-	if changed {
-		if err := os.MkdirAll(t.bookDir(bookID), 0o755); err != nil {
-			return err
-		}
-		if err := g.Save(glossaryPath); err != nil {
-			return fmt.Errorf("glossary: %w", err)
-		}
 	}
 	if err := t.translateBook(ctx, bookID, g); err != nil {
 		return err
@@ -595,6 +577,53 @@ type bookMeta struct {
 
 // translateBook translates the title and description once, before the first
 // chapter, so the book never changes its name after it is on a reader.
+// settleTerms finds the names and terms in paragraphs and adds the new ones
+// to the book's glossary, which it returns joined with the shared one.
+func (t *Translated) settleTerms(ctx context.Context, bookID string, paragraphs []string) (*glossary.Glossary, error) {
+	glossaryPath := filepath.Join(t.bookDir(bookID), "glossary.json")
+	own, err := glossary.Load(glossaryPath)
+	if err != nil {
+		return nil, fmt.Errorf("glossary: %w", err)
+	}
+	shared, err := glossary.Load(t.sharedPath())
+	if err != nil {
+		return nil, fmt.Errorf("shared glossary: %w", err)
+	}
+	g := own.With(shared)
+	changed, err := t.tr.Terms(ctx, paragraphs, g)
+	if errors.Is(err, llm.ErrUnavailable) || ctx.Err() != nil {
+		return nil, err
+	}
+	if changed {
+		if err := os.MkdirAll(t.bookDir(bookID), 0o755); err != nil {
+			return nil, err
+		}
+		if err := g.Save(glossaryPath); err != nil {
+			return nil, fmt.Errorf("glossary: %w", err)
+		}
+	}
+	return g, nil
+}
+
+// Prepare translates the book's title and description, with the names found
+// in them, so the book can be shown before any chapter is translated. A book
+// already prepared, or with a chapter translated, is left as it is.
+func (t *Translated) Prepare(ctx context.Context, bookID string) error {
+	var meta bookMeta
+	if readJSON(filepath.Join(t.bookDir(bookID), "book.json"), &meta) == nil {
+		return nil
+	}
+	b, err := t.src.Book(ctx, bookID)
+	if err != nil {
+		return err
+	}
+	g, err := t.settleTerms(ctx, bookID, append([]string{b.Title}, splitParagraphs(markup.HTML(b.Description).PlainText())...))
+	if err != nil {
+		return err
+	}
+	return t.translateBook(ctx, bookID, g)
+}
+
 func (t *Translated) translateBook(ctx context.Context, bookID string, g *glossary.Glossary) error {
 	path := filepath.Join(t.bookDir(bookID), "book.json")
 	var meta bookMeta

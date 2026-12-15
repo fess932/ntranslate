@@ -366,3 +366,22 @@ func TestTheModelsQuotesAroundAChapterNameComeOff(t *testing.T) {
 		}
 	}
 }
+
+func TestPrepareTranslatesTheTitleBeforeAnyChapter(t *testing.T) {
+	ctx := context.Background()
+	tr, f := newTranslated(t, 2)
+
+	if err := tr.Prepare(ctx, "book"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := tr.Book(ctx, "book")
+	if b.Title != "ру Флоридский мужик" || b.Description != "ру Мужик." {
+		t.Fatalf("book %+v", b)
+	}
+	if list, _ := tr.Chapters(ctx, "book", ""); len(list) != 0 || len(f.fetched) != 0 {
+		t.Fatalf("preparing touched chapters: listed %d, fetched %v", len(list), f.fetched)
+	}
+	if p, _ := tr.Progress(ctx, "book", "", 0, 0); p.Translated != 0 || p.Next != 1 {
+		t.Fatalf("progress %+v", p)
+	}
+}
