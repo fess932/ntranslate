@@ -423,7 +423,7 @@ func (t *Translated) translate(ctx context.Context, bookID, editionID string, ci
 		Model: t.Model, Translator: translate.Version(), TranslatedAt: time.Now().UTC().Format(time.RFC3339),
 	}
 	if name != "" {
-		rec.Name, out = out[0], out[1:]
+		rec.Name, out = unquoted(name, out[0]), out[1:]
 	}
 	rec.Paragraphs = out
 	rec.Summary = t.tr.Summarize(ctx, out)
@@ -439,6 +439,20 @@ func (t *Translated) translate(ctx context.Context, bookID, editionID string, ci
 	}
 	_ = t.promote(ctx)
 	return nil
+}
+
+// unquoted takes off the quotation marks the model put around a chapter's
+// name when the original name has none.
+func unquoted(original, name string) string {
+	if strings.ContainsAny(original, "\"“”«»'") {
+		return name
+	}
+	if inner, ok := strings.CutPrefix(name, "«"); ok {
+		if inner, ok = strings.CutSuffix(inner, "»"); ok && !strings.ContainsAny(inner, "«»") {
+			return inner
+		}
+	}
+	return name
 }
 
 // StoryChapters is how many summaries of the chapters before one go into

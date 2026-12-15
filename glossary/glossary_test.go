@@ -3,6 +3,7 @@ package glossary
 import (
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -98,5 +99,16 @@ func TestABooksOwnSenseWinsAndSharedEntriesStayOutOfItsFile(t *testing.T) {
 	}
 	if len(back.Entries) != 1 || back.Entries[0].Source != "Level" {
 		t.Errorf("saved %+v, want only the book's own Level", back.Entries)
+	}
+}
+
+func TestAFleetingVowelStillMatches(t *testing.T) {
+	for _, form := range []string{"уровень", "уровня", "уровнем", "уровне"} {
+		if st := stem("уровень"); !strings.Contains(form, st) {
+			t.Errorf("stem %q is not in %q", st, form)
+		}
+	}
+	if st := stem("феликс"); st != "феликс" {
+		t.Errorf("stem of a name changed: %q", st)
 	}
 }

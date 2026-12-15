@@ -329,5 +329,8 @@ func stem(word string) string {
 	for len(r) > 3 && strings.ContainsRune(endings, r[len(r)-1]) {
 		r = r[:len(r)-1]
 	}
+	if n := len(r); n >= 6 && strings.ContainsRune("еоё", r[n-2]) && !strings.ContainsRune(endings, r[n-3]) && !strings.ContainsRune(endings, r[n-1]) {
+		r = r[:n-2]
+	}
 	return string(r)
 }

@@ -353,3 +353,15 @@ func TestAChapterRecordsWhatTranslatedIt(t *testing.T) {
 		t.Errorf("made %+v, %v", made, ok)
 	}
 }
+
+func TestTheModelsQuotesAroundAChapterNameComeOff(t *testing.T) {
+	for _, c := range []struct{ en, ru, want string }{
+		{"Florida Man Strikes Again!", "«Человек из Флориды снова в деле!»", "Человек из Флориды снова в деле!"},
+		{`"Roger That," Said Felix`, "«Принято», — сказал Феликс", "«Принято», — сказал Феликс"},
+		{"A «Quote» Inside", "«Цитата» внутри и «ещё»", "«Цитата» внутри и «ещё»"},
+	} {
+		if got := unquoted(c.en, c.ru); got != c.want {
+			t.Errorf("unquoted(%q, %q) = %q, want %q", c.en, c.ru, got, c.want)
+		}
+	}
+}

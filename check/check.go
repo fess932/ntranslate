@@ -141,6 +141,9 @@ func untranslated(src, out string, terms []glossary.Entry) []string {
 }
 
 func keepsLatin(w string) bool {
+	if w == "x" {
+		return true
+	}
 	upper := true
 	for _, r := range w {
 		if unicode.IsDigit(r) || (!unicode.IsLetter(r)) {
