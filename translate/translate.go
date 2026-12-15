@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/fess932/ntranslate/check"
@@ -121,7 +122,7 @@ func (t *Translator) fitted(ctx context.Context, src []string, g *glossary.Gloss
 	if !errors.Is(err, errParagraphCount) || len(src) < 2 {
 		return out, problems, err
 	}
-	t.logf("piece of %d paragraphs never kept its count; translating its halves", len(src))
+	t.logf("piece %d/%d: %d paragraphs never kept their count; translating its halves", t.current.Piece, t.current.Pieces, len(src))
 	half := len(src) / 2
 	a, pa, err := t.fitted(ctx, src[:half], g, extra, res)
 	if err != nil {
@@ -156,7 +157,9 @@ func (t *Translator) piece(ctx context.Context, src []string, g *glossary.Glossa
 		step.Attempt = attempt
 		t.Report(step)
 		var ans paragraphsAnswer
+		began := time.Now()
 		u, err := t.Model.JSON(ctx, translatePrompt, user, paragraphsSchema, &ans)
+		took := time.Since(began).Round(100 * time.Millisecond)
 		t.add(res, u)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -166,7 +169,7 @@ func (t *Translator) piece(ctx context.Context, src []string, g *glossary.Glossa
 				return nil, nil, err
 			}
 			lastErr = err
-			t.logf("attempt %d: %v", attempt, err)
+			t.logf("piece %d/%d attempt %d failed after %s: %v", step.Piece, step.Pieces, attempt, took, err)
 			continue
 		}
 		out := ans.Paragraphs
@@ -177,7 +180,8 @@ func (t *Translator) piece(ctx context.Context, src []string, g *glossary.Glossa
 			out = typo.Paragraphs(src, out)
 		}
 		problems := check.Translation(src, out, terms)
-		t.logf("attempt %d: %d paragraphs, %d problems", attempt, len(out), len(problems))
+		t.logf("piece %d/%d attempt %d: %s, %d of %d paragraphs, %d+%d tokens, %d problems%s",
+			step.Piece, step.Pieces, attempt, took, len(out), len(src), u.Prompt, u.Completion, len(problems), firstProblems(problems))
 		if best == nil || better(problems, bestProblems, len(out) == len(src), len(best) == len(src)) {
 			best, bestProblems = out, problems
 		}
@@ -256,6 +260,22 @@ func (t *Translator) add(res *Result, u llm.Usage) {
 	res.Usage.Prompt += u.Prompt
 	res.Usage.Completion += u.Completion
 	res.Usage.Reasoning += u.Reasoning
+}
+
+func firstProblems(ps []check.Problem) string {
+	const shown = 3
+	if len(ps) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for i, p := range ps {
+		if i == shown {
+			fmt.Fprintf(&b, "; and %d more", len(ps)-shown)
+			break
+		}
+		b.WriteString("; " + p.String())
+	}
+	return ":" + strings.TrimPrefix(b.String(), ";")
 }
 
 func (t *Translator) logf(format string, args ...any) {

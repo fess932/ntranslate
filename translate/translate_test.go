@@ -222,3 +222,19 @@ func TestEachPieceSeesExamplesTheTextBeforeItAndTheStory(t *testing.T) {
 		t.Errorf("the second piece must see the piece before it, not the last chapter:\n%s", second)
 	}
 }
+
+func TestEveryPieceAttemptIsLogged(t *testing.T) {
+	var lines []string
+	tr := New(&promptRecorder{})
+	tr.PieceChars, tr.Attempts = 30, 2
+	tr.Log = func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
+	if _, err := tr.Translate(context.Background(), Chapter{Paragraphs: []string{"Felix bought a rifle.", "Then he slept."}}); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(lines, "\n")
+	for _, want := range []string{"piece 1/2 attempt 1: ", "piece 2/2 attempt 2 failed after", "of 1 paragraphs", "1 problems: paragraph 1: English left untranslated"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("log lacks %q:\n%s", want, joined)
+		}
+	}
+}

@@ -34,5 +34,6 @@ func (t *Translator) Summarize(ctx context.Context, paragraphs []string) string 
 		t.logf("summary skipped: %v", err)
 		return ""
 	}
+	t.logf("summary: %d+%d tokens", u.Prompt, u.Completion)
 	return strings.TrimSpace(ans.Summary)
 }
