@@ -104,14 +104,7 @@ func isSeparator(s string) bool {
 	}) == ""
 }
 
-func hasCJK(s string) bool {
-	for _, r := range s {
-		if unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul) {
-			return true
-		}
-	}
-	return false
-}
+func hasCJK(s string) bool { return strings.ContainsFunc(s, glossary.IsCJK) }
 
 // untranslated lists Latin words in the translation that are not allowed to
 // stay Latin. Allowed: anything containing a digit or a symbol (SD9, S&W),
@@ -186,10 +179,15 @@ func lengthOff(src, out string) (string, bool) {
 		return "", false
 	}
 	ratio := float64(lt) / float64(ls)
+	short, long := 0.55, 2.2
+	if glossary.Chinese(src) {
+		// one Chinese character is about three Russian letters
+		short, long = 1.5, 8
+	}
 	switch {
-	case ratio < 0.55:
+	case ratio < short:
 		return fmt.Sprintf("translation is much shorter than the original (%.0f%%): something is probably missing", ratio*100), true
-	case ratio > 2.2:
+	case ratio > long:
 		return fmt.Sprintf("translation is much longer than the original (%.0f%%): something was probably added", ratio*100), true
 	}
 	return "", false

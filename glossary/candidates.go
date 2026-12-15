@@ -164,22 +164,27 @@ func startsSentence(p string, at int) bool {
 
 var abbreviation = regexp.MustCompile(`(?:Mr|Mrs|Ms|Dr|St)$`)
 
-func sentenceEnd(p string, i int) bool {
-	return strings.ContainsRune(".!?", rune(p[i])) && !(p[i] == '.' && abbreviation.MatchString(p[:i]))
+// sentenceEnd reports the length of the sentence end at byte i, 0 if none.
+func sentenceEnd(p string, i int) int {
+	r, n := utf8.DecodeRuneInString(p[i:])
+	if !strings.ContainsRune(".!?。！？", r) || r == '.' && abbreviation.MatchString(p[:i]) {
+		return 0
+	}
+	return n
 }
 
 func example(p string, at int) string {
 	start := 0
 	for i := at - 1; i >= 0; i-- {
-		if sentenceEnd(p, i) {
-			start = i + 1
+		if n := sentenceEnd(p, i); n > 0 {
+			start = i + n
 			break
 		}
 	}
 	end := len(p)
 	for i := at; i < len(p); i++ {
-		if sentenceEnd(p, i) {
-			end = i + 1
+		if n := sentenceEnd(p, i); n > 0 {
+			end = i + n
 			break
 		}
 	}

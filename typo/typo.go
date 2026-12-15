@@ -40,7 +40,7 @@ func Paragraphs(src, out []string) []string {
 
 func opensWithSpeech(src string) bool {
 	src = strings.TrimSpace(src)
-	return strings.HasPrefix(src, `"`) || strings.HasPrefix(src, "“") || strings.HasPrefix(src, "„")
+	return strings.HasPrefix(src, `"`) || strings.HasPrefix(src, "“") || strings.HasPrefix(src, "„") || strings.HasPrefix(src, "「") || strings.HasPrefix(src, "『")
 }
 
 func dashes(p string) string {

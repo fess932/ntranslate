@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/fess932/ntranslate/glossary"
 	"github.com/fess932/ntranslate/llm"
@@ -83,24 +84,38 @@ func (t *Translator) dropOrdinary(paragraphs []string, g *glossary.Glossary) boo
 }
 
 func (t *Translator) newTerms(ctx context.Context, paragraphs []string, g *glossary.Glossary) ([]glossary.Entry, error) {
-	cands := g.Candidates(paragraphs, MaxCandidates)
-	if len(cands) == 0 {
-		return nil, nil
+	text := strings.Join(paragraphs, "\n")
+	system, user := termsPrompt, ""
+	var accept func(string) (string, bool)
+	if glossary.Chinese(text) {
+		system, accept = termsZhPrompt, inChapter(text, g)
+		user = glossaryBlock(g.Find(text)) + "Chapter:\n" + text
+		t.Report(Step{Stage: StageTerms})
+	} else {
+		cands := g.Candidates(paragraphs, MaxCandidates)
+		if len(cands) == 0 {
+			return nil, nil
+		}
+		want := map[string]string{}
+		accept = func(s string) (string, bool) {
+			src, ok := want[strings.ToLower(s)]
+			delete(want, strings.ToLower(s))
+			return src, ok
+		}
+		texts := make([]string, len(cands))
+		for i, c := range cands {
+			want[strings.ToLower(c.Text)] = c.Text
+			texts[i] = c.Text
+		}
+		user = glossaryBlock(related(g, texts, nil)) + "Candidates:\n" + mustJSON(cands)
+		t.Report(Step{Stage: StageTerms, Candidates: len(cands)})
 	}
-	want := map[string]string{}
-	texts := make([]string, len(cands))
-	for i, c := range cands {
-		want[strings.ToLower(c.Text)] = c.Text
-		texts[i] = c.Text
-	}
-	user := glossaryBlock(related(g, texts, nil)) + "Candidates:\n" + mustJSON(cands)
-	t.Report(Step{Stage: StageTerms, Candidates: len(cands)})
 
 	var ans termsAnswer
 	var err error
 	for attempt := 1; attempt <= 2; attempt++ {
 		var u llm.Usage
-		u, err = t.Model.JSON(ctx, termsPrompt, user, termsSchema, &ans)
+		u, err = t.Model.JSON(ctx, system, user, termsSchema, &ans)
 		t.add(&Result{}, u)
 		if err == nil || errors.Is(err, llm.ErrUnavailable) || ctx.Err() != nil {
 			break
@@ -112,12 +127,14 @@ func (t *Translator) newTerms(ctx context.Context, paragraphs []string, g *gloss
 	}
 	var added []glossary.Entry
 	for _, a := range ans.Terms {
-		src, ok := want[strings.ToLower(strings.TrimSpace(a.EN))]
 		ru := strings.TrimSpace(a.RU)
-		if !ok || ru == "" || hasLatinOnly(ru) {
+		if ru == "" || hasLatinOnly(ru) {
 			continue
 		}
-		delete(want, strings.ToLower(src))
+		src, ok := accept(strings.TrimSpace(a.EN))
+		if !ok {
+			continue
+		}
 		e := glossary.Entry{Source: src, Target: ru, Kind: a.Kind, About: strings.TrimSpace(a.About)}
 		if g := strings.ToLower(strings.TrimSpace(a.Gender)); a.Kind == "person" && (g == "male" || g == "female") {
 			e.Note = g
@@ -133,6 +150,25 @@ func (t *Translator) newTerms(ctx context.Context, paragraphs []string, g *gloss
 		t.logf("glossary: %s → %s (%s)", e.Source, e.Target, e.Kind)
 	}
 	return added, nil
+}
+
+// inChapter accepts, once each, what the model found in a Chinese chapter: a
+// form of two characters or more that the chapter has and the glossary lacks,
+// at most MaxCandidates of them.
+func inChapter(text string, g *glossary.Glossary) func(string) (string, bool) {
+	seen := map[string]bool{}
+	for _, e := range g.Entries {
+		seen[e.Source] = true
+	}
+	taken := 0
+	return func(s string) (string, bool) {
+		if taken == MaxCandidates || seen[s] || utf8.RuneCountInString(s) < 2 || !strings.Contains(text, s) {
+			return "", false
+		}
+		seen[s] = true
+		taken++
+		return s, true
+	}
 }
 
 func usedLowercase(word string, paragraphs []string) bool {
@@ -269,7 +305,7 @@ func (t *Translator) checkEntries(ctx context.Context, due []glossary.Entry, par
 	user := glossaryBlock(related(g, texts, shown)) + "Entries to check:\n" + mustJSON(items)
 
 	var ans checkAnswer
-	u, err := t.Model.JSON(ctx, checkPrompt, user, checkSchema, &ans)
+	u, err := t.Model.JSON(ctx, prompt(checkPrompt, strings.Join(texts, "\n")), user, checkSchema, &ans)
 	t.add(&Result{}, u)
 	if errors.Is(err, llm.ErrUnavailable) || ctx.Err() != nil {
 		return false, err

@@ -60,7 +60,7 @@ func (t *Translator) describe(ctx context.Context, paragraphs []string, g *gloss
 		return false, nil
 	}
 	var ans aboutAnswer
-	u, err := t.Model.JSON(ctx, aboutPrompt, "Entries:\n"+mustJSON(items), aboutSchema, &ans)
+	u, err := t.Model.JSON(ctx, prompt(aboutPrompt, strings.Join(paragraphs, "\n")), "Entries:\n"+mustJSON(items), aboutSchema, &ans)
 	t.add(&Result{}, u)
 	if errors.Is(err, llm.ErrUnavailable) || ctx.Err() != nil {
 		return false, err

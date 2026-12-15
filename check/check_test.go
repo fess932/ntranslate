@@ -83,3 +83,14 @@ func TestASpeechCutOffInTheOriginalMayEndWithADash(t *testing.T) {
 		t.Errorf("a dash the original does not have was not flagged: %v", ps)
 	}
 }
+
+func TestLengthOfARussianTranslationOfChinese(t *testing.T) {
+	src := strings.Repeat("林动走出了青阳镇，回头看了一眼熟悉的街道。", 4)
+	fine := strings.Repeat("Линь Дун вышел из посёлка Цинъян и оглянулся на знакомые улицы. ", 4)
+	if _, off := lengthOff(src, fine); off {
+		t.Fatal("a normal translation of Chinese flagged as too long")
+	}
+	if _, off := lengthOff(src, "Линь Дун ушёл."); !off {
+		t.Fatal("a translation that lost most of the Chinese passed")
+	}
+}

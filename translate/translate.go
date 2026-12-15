@@ -1,4 +1,4 @@
-// Package translate turns one chapter of English paragraphs into Russian with
+// Package translate turns one chapter of English or Chinese paragraphs into Russian with
 // a local model, keeping glossary names fixed, and checks and retries what the
 // model returns until it passes or attempts run out.
 package translate
@@ -175,7 +175,7 @@ func sentencesOf(para string) []string {
 	r := []rune(para)
 	start := 0
 	for i := 0; i+1 < len(r); i++ {
-		if strings.ContainsRune(".!?…", r[i]) && r[i+1] == ' ' {
+		if strings.ContainsRune(".!?…", r[i]) && r[i+1] == ' ' || strings.ContainsRune("。！？", r[i]) {
 			if s := strings.TrimSpace(string(r[start : i+1])); s != "" {
 				out = append(out, s)
 			}
@@ -221,8 +221,13 @@ func answerTokens(srcJSON string) int {
 
 func (t *Translator) piece(ctx context.Context, src []string, g *glossary.Glossary, extra string, res *Result) ([]string, []check.Problem, error) {
 	src = squeezed(src)
-	terms := g.Find(strings.Join(src, "\n"))
+	text := strings.Join(src, "\n")
+	terms := g.Find(text)
 	header := glossaryBlock(terms) + extra
+	system := translatePrompt
+	if glossary.Chinese(text) {
+		system = translateZhPrompt
+	}
 	srcJSON := mustJSON(src)
 
 	var best []string
@@ -236,7 +241,7 @@ func (t *Translator) piece(ctx context.Context, src []string, g *glossary.Glossa
 		t.Report(step)
 		var ans paragraphsAnswer
 		began := time.Now()
-		u, err := t.Model.JSON(llm.WithLimits(ctx, limits), translatePrompt, user, paragraphsSchema, &ans)
+		u, err := t.Model.JSON(llm.WithLimits(ctx, limits), system, user, paragraphsSchema, &ans)
 		took := time.Since(began).Round(100 * time.Millisecond)
 		t.add(res, u)
 		if err != nil {
@@ -324,7 +329,7 @@ func (t *Translator) review(ctx context.Context, src, out []string, header strin
 		pairs[i] = pair{i + 1, src[i], out[i]}
 	}
 	var ans reviewAnswer
-	u, err := t.Model.JSON(ctx, reviewPrompt, header+"Paragraphs:\n"+mustJSON(pairs), reviewSchema, &ans)
+	u, err := t.Model.JSON(ctx, prompt(reviewPrompt, strings.Join(src, "\n")), header+"Paragraphs:\n"+mustJSON(pairs), reviewSchema, &ans)
 	t.add(res, u)
 	if err != nil || len(ans.Paragraphs) != len(src) {
 		t.logf("review skipped: %v", err)

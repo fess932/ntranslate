@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/fess932/ntranslate/glossary"
 )
 
 // Pair is a paragraph of the book and how its translation already put it.
@@ -97,11 +99,27 @@ func wordSet(s string) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
-		if utf8.RuneCountInString(w) < 3 || seen[w] {
-			continue
+		for _, w := range chineseBigrams(w) {
+			if utf8.RuneCountInString(w) < 3 && !strings.ContainsFunc(w, glossary.IsCJK) || seen[w] {
+				continue
+			}
+			seen[w] = true
+			out = append(out, w)
 		}
-		seen[w] = true
-		out = append(out, w)
+	}
+	return out
+}
+
+// chineseBigrams splits a run of Chinese characters, which has no spaces
+// between its words, into every pair of neighbours; any other word stays whole.
+func chineseBigrams(w string) []string {
+	r := []rune(w)
+	if len(r) < 3 || !glossary.IsCJK(r[0]) {
+		return []string{w}
+	}
+	out := make([]string, 0, len(r)-1)
+	for i := 0; i+1 < len(r); i++ {
+		out = append(out, string(r[i:i+2]))
 	}
 	return out
 }

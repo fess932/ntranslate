@@ -190,13 +190,15 @@ func (e Entry) caseFits(text, lower string, start, end int) bool {
 func wordEdge(s string, start, end int) bool {
 	if start > 0 {
 		r, _ := utf8.DecodeLastRuneInString(s[:start])
-		if isWordRune(r) {
+		first, _ := utf8.DecodeRuneInString(s[start:])
+		if isWordRune(r) && !IsCJK(r) && !IsCJK(first) {
 			return false
 		}
 	}
 	if end < len(s) {
 		r, _ := utf8.DecodeRuneInString(s[end:])
-		if isWordRune(r) {
+		last, _ := utf8.DecodeLastRuneInString(s[:end])
+		if isWordRune(r) && !IsCJK(r) && !IsCJK(last) {
 			return false
 		}
 	}
@@ -264,6 +266,9 @@ func hasUnrelated(sources map[string]bool) bool {
 }
 
 func related(a, b string) bool {
+	if strings.ContainsFunc(a+b, IsCJK) {
+		return strings.Contains(a, b) || strings.Contains(b, a)
+	}
 	for _, x := range englishWords(a) {
 		for _, y := range englishWords(b) {
 			if x == y || (len(x) > 3 && len(y) > 3 && editDistance(x, y) <= 2) {

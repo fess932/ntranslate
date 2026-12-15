@@ -1,7 +1,12 @@
 # ntranslate
 
-Translates web novels from English into Russian with a local model, chapter by
-chapter, keeping names and terms the same across thousands of chapters.
+Translates web novels from English or Chinese into Russian with a local model,
+chapter by chapter, keeping names and terms the same across thousands of
+chapters. The language is told from the text: a chapter written mostly in
+Chinese characters gets prompts for Chinese (names in the Palladius system,
+cultivation terms by meaning), its new names are found by the model since
+Chinese has no capital letters, and the glossary matches names without spaces
+around them. The glossary's `"en"` field then holds the Chinese form.
 Downloading is [novelkit](https://github.com/fess932/novelkit)'s job; this
 module only translates.
 
