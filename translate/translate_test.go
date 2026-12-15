@@ -86,3 +86,44 @@ func TestPieceThatLosesAParagraphIsTranslatedInHalves(t *testing.T) {
 		t.Fatalf("got %v after %d calls", res.Paragraphs, res.Calls)
 	}
 }
+
+func TestTermsCheckFixesDropsAndSettles(t *testing.T) {
+	m := &scripted{answers: []any{
+		map[string]any{"terms": []map[string]string{
+			{"en": "Commander Cornelia", "ru": "Командор Коронелия", "kind": "person"},
+			{"en": "Darling", "ru": "Дорогой", "kind": "title"},
+		}},
+		map[string]any{"problems": []map[string]string{
+			{"en": "Commander Cornelia", "action": "fix", "ru": "Командор Корнелия", "why": "transcription"},
+			{"en": "Darling", "action": "drop", "ru": "", "why": "ordinary word"},
+		}},
+	}}
+	g := &glossary.Glossary{Entries: []glossary.Entry{
+		{Source: "Ashford", Target: "Эшфорд"},
+		{Source: "Felix", Target: "Феликс", Checked: true},
+	}}
+	chapter := []string{"Then Commander Cornelia looked at Felix and Ashford.", "\"Darling, wait!\" she said."}
+	changed, err := New(m).Terms(context.Background(), chapter, g)
+	if err != nil || !changed {
+		t.Fatalf("changed %v, err %v", changed, err)
+	}
+	got := map[string]glossary.Entry{}
+	for _, e := range g.Entries {
+		got[e.Source] = e
+	}
+	if e := got["Commander Cornelia"]; e.Target != "Командор Корнелия" || !e.Checked {
+		t.Errorf("not fixed: %+v", e)
+	}
+	if _, ok := got["Darling"]; ok {
+		t.Error("ordinary word kept")
+	}
+	if !got["Ashford"].Checked {
+		t.Error("an old unchecked entry the chapter uses was not checked")
+	}
+	if strings.Contains(m.users[1], `"en": "Felix"`) {
+		t.Errorf("a checked entry was sent again:\n%s", m.users[1])
+	}
+	if strings.Index(m.users[1], "Commander Cornelia") > strings.Index(m.users[1], `"en": "Ashford"`) {
+		t.Errorf("new entries are not checked first:\n%s", m.users[1])
+	}
+}

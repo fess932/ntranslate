@@ -27,6 +27,9 @@ type Entry struct {
 	Stems []string `json:"stems,omitempty"`
 	// Locked entries were chosen by a person; automatic passes leave them alone.
 	Locked bool `json:"locked,omitempty"`
+	// Checked entries have had the model's second look once and are not
+	// offered to it again, so a settled form does not drift.
+	Checked bool `json:"checked,omitempty"`
 }
 
 // Glossary is the set of entries of one book.

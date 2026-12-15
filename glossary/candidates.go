@@ -117,6 +117,27 @@ func (g *Glossary) Candidates(paragraphs []string, limit int) []Candidate {
 	return out
 }
 
+// Example returns a sentence of the paragraphs in which source occurs as whole
+// words, or "" when it does not occur.
+func Example(paragraphs []string, source string) string {
+	needle := strings.ToLower(source)
+	for _, p := range paragraphs {
+		lower := strings.ToLower(p)
+		for from := 0; needle != ""; {
+			k := strings.Index(lower[from:], needle)
+			if k < 0 {
+				break
+			}
+			start := from + k
+			if wordEdge(lower, start, start+len(needle)) {
+				return example(p, start)
+			}
+			from = start + 1
+		}
+	}
+	return ""
+}
+
 func insideWord(p string, at int) bool {
 	r, _ := utf8.DecodeLastRuneInString(p[:at])
 	return at > 0 && (unicode.IsLetter(r) || r == '-' || r == '\'')

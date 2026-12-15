@@ -105,9 +105,9 @@ func run() error {
 			return err
 		}
 		start := time.Now()
-		if added, err := tr.Terms(ctx, paragraphs, g); err != nil {
+		if changed, err := tr.Terms(ctx, paragraphs, g); err != nil {
 			return fmt.Errorf("%s: %w", title, err)
-		} else if len(added) > 0 {
+		} else if changed {
 			if err := g.Save(filepath.Join(*out, "glossary.json")); err != nil {
 				return err
 			}

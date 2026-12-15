@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"unicode"
 
@@ -43,31 +44,31 @@ var termsSchema = map[string]any{
 }
 
 // Terms finds the names and terms of a chapter that the glossary does not have
-// yet, has the model settle their Russian forms, and adds them to g, so the
-// chapter and every later one use the same forms. It returns what it added.
-func (t *Translator) Terms(ctx context.Context, paragraphs []string, g *glossary.Glossary) ([]glossary.Entry, error) {
+// yet, has the model settle their Russian forms and adds them to g, so the
+// chapter and every later one use the same forms. Then the model takes a second
+// look at the entries the chapter uses that nobody has checked yet, the new
+// ones first, and fixes or drops the bad ones. It reports whether g changed.
+func (t *Translator) Terms(ctx context.Context, paragraphs []string, g *glossary.Glossary) (bool, error) {
+	added, err := t.newTerms(ctx, paragraphs, g)
+	if err != nil {
+		return false, err
+	}
+	checked, err := t.checkTerms(ctx, paragraphs, g, added)
+	return len(added) > 0 || checked, err
+}
+
+func (t *Translator) newTerms(ctx context.Context, paragraphs []string, g *glossary.Glossary) ([]glossary.Entry, error) {
 	cands := g.Candidates(paragraphs, MaxCandidates)
 	if len(cands) == 0 {
 		return nil, nil
 	}
 	want := map[string]string{}
-	words := map[string]bool{}
-	for _, c := range cands {
+	texts := make([]string, len(cands))
+	for i, c := range cands {
 		want[strings.ToLower(c.Text)] = c.Text
-		for _, w := range strings.Fields(strings.ToLower(c.Text)) {
-			words[strings.TrimSuffix(w, ".")] = true
-		}
+		texts[i] = c.Text
 	}
-	var related []glossary.Entry
-	for _, e := range g.Entries {
-		for _, w := range strings.Fields(strings.ToLower(e.Source)) {
-			if words[strings.TrimSuffix(w, ".")] {
-				related = append(related, e)
-				break
-			}
-		}
-	}
-	user := glossaryBlock(related) + "Candidates:\n" + mustJSON(cands)
+	user := glossaryBlock(related(g, texts, nil)) + "Candidates:\n" + mustJSON(cands)
 	t.Report(Step{Stage: StageTerms, Candidates: len(cands)})
 
 	var ans termsAnswer
@@ -109,4 +110,143 @@ func hasLatinOnly(s string) bool {
 		}
 	}
 	return true
+}
+
+// MaxChecked caps how many entries one chapter sends for a second look, so the
+// check stays a short request next to the translation itself.
+const MaxChecked = 40
+
+//go:embed prompts/check.txt
+var checkPrompt string
+
+type checkItem struct {
+	EN      string `json:"en"`
+	RU      string `json:"ru"`
+	Kind    string `json:"kind"`
+	Example string `json:"example"`
+}
+
+type checkAnswer struct {
+	Problems []struct {
+		EN     string `json:"en"`
+		Action string `json:"action"`
+		RU     string `json:"ru"`
+		Why    string `json:"why"`
+	} `json:"problems"`
+}
+
+var checkSchema = map[string]any{
+	"type": "object",
+	"properties": map[string]any{
+		"problems": map[string]any{"type": "array", "items": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"en":     map[string]any{"type": "string"},
+				"action": map[string]any{"type": "string", "enum": []string{"fix", "drop"}},
+				"ru":     map[string]any{"type": "string"},
+				"why":    map[string]any{"type": "string"},
+			},
+			"required": []string{"en", "action", "ru", "why"},
+		}},
+	},
+	"required": []string{"problems"},
+}
+
+// checkTerms has the model look once more at the unchecked entries the chapter
+// uses. The model names only what is wrong, so the answer stays short; every
+// entry it was shown counts as checked afterwards. A failed check costs
+// nothing but the time: the entries wait for the next chapter that uses them.
+func (t *Translator) checkTerms(ctx context.Context, paragraphs []string, g *glossary.Glossary, added []glossary.Entry) (bool, error) {
+	fresh := map[string]bool{}
+	for _, e := range added {
+		fresh[strings.ToLower(e.Source)] = true
+	}
+	var due []glossary.Entry
+	for _, e := range g.Find(strings.Join(paragraphs, "\n")) {
+		if !e.Checked && !e.Locked {
+			due = append(due, e)
+		}
+	}
+	sort.SliceStable(due, func(i, j int) bool {
+		return fresh[strings.ToLower(due[i].Source)] && !fresh[strings.ToLower(due[j].Source)]
+	})
+	if len(due) > MaxChecked {
+		due = due[:MaxChecked]
+	}
+	if len(due) == 0 {
+		return false, nil
+	}
+	items := make([]checkItem, len(due))
+	texts := make([]string, len(due))
+	shown := map[string]bool{}
+	for i, e := range due {
+		items[i] = checkItem{e.Source, e.Target, e.Kind, glossary.Example(paragraphs, e.Source)}
+		texts[i] = e.Source
+		shown[strings.ToLower(e.Source)] = true
+	}
+	user := glossaryBlock(related(g, texts, shown)) + "Entries to check:\n" + mustJSON(items)
+
+	var ans checkAnswer
+	u, err := t.Model.JSON(ctx, checkPrompt, user, checkSchema, &ans)
+	t.add(&Result{}, u)
+	if errors.Is(err, llm.ErrUnavailable) || ctx.Err() != nil {
+		return false, err
+	}
+	if err != nil {
+		t.logf("glossary check skipped: %v", err)
+		return false, nil
+	}
+	verdict := map[string]int{}
+	for i, p := range ans.Problems {
+		verdict[strings.ToLower(strings.TrimSpace(p.EN))] = i
+	}
+	kept := g.Entries[:0]
+	for _, e := range g.Entries {
+		key := strings.ToLower(e.Source)
+		if !shown[key] {
+			kept = append(kept, e)
+			continue
+		}
+		e.Checked = true
+		if i, ok := verdict[key]; ok {
+			p := ans.Problems[i]
+			ru := strings.TrimSpace(p.RU)
+			switch {
+			case p.Action == "drop":
+				t.logf("glossary: dropped %s → %s: %s", e.Source, e.Target, p.Why)
+				continue
+			case p.Action == "fix" && ru != "" && ru != e.Target && !hasLatinOnly(ru):
+				t.logf("glossary: %s → %s, was %s: %s", e.Source, ru, e.Target, p.Why)
+				e.Target, e.Stems = ru, nil
+			}
+		}
+		kept = append(kept, e)
+	}
+	g.Entries = kept
+	return true, nil
+}
+
+// related is the part of the glossary that shares a word with texts, leaving
+// out the entries in skip, so the model sees how those words were translated
+// before.
+func related(g *glossary.Glossary, texts []string, skip map[string]bool) []glossary.Entry {
+	words := map[string]bool{}
+	for _, s := range texts {
+		for _, w := range strings.Fields(strings.ToLower(s)) {
+			words[strings.TrimSuffix(w, ".")] = true
+		}
+	}
+	var out []glossary.Entry
+	for _, e := range g.Entries {
+		if skip[strings.ToLower(e.Source)] {
+			continue
+		}
+		for _, w := range strings.Fields(strings.ToLower(e.Source)) {
+			if words[strings.TrimSuffix(w, ".")] {
+				out = append(out, e)
+				break
+			}
+		}
+	}
+	return out
 }

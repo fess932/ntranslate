@@ -239,11 +239,11 @@ func (t *Translated) translate(ctx context.Context, bookID, editionID string, ci
 	if err != nil {
 		return fmt.Errorf("glossary: %w", err)
 	}
-	added, err := t.tr.Terms(ctx, paragraphs, g)
+	changed, err := t.tr.Terms(ctx, paragraphs, g)
 	if errors.Is(err, llm.ErrUnavailable) || ctx.Err() != nil {
 		return err
 	}
-	if len(added) > 0 {
+	if changed {
 		if err := os.MkdirAll(t.bookDir(bookID), 0o755); err != nil {
 			return err
 		}
