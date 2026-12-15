@@ -66,3 +66,16 @@ func TestCollisionsFindTwoThingsWithOneTranslation(t *testing.T) {
 		t.Fatalf("collisions %+v, want Liberty and Freedom only", got)
 	}
 }
+
+func TestACapitalisedWordMatchesOnlyWhereItIsCapitalised(t *testing.T) {
+	g := &Glossary{Entries: []Entry{{Source: "King", Target: "Король", Kind: "title"}, {Source: "Fine", Target: "Изящный", Kind: "other"}, {Source: "Felix", Target: "Феликс", Kind: "person"}}}
+	if got := g.Find("He slept on a king-size bed. \"Meh, fine.\" felix said."); len(got) != 1 || got[0].Source != "Felix" {
+		t.Errorf("found %v, want only Felix", got)
+	}
+	if got := g.Find("The King spoke."); len(got) != 1 || got[0].Source != "King" {
+		t.Errorf("found %v, want King", got)
+	}
+	if (Entry{Source: "King", Kind: "title"}).Occurs("a king-size bed") || !(Entry{Source: "King", Kind: "title"}).Occurs("Long live the King!") {
+		t.Error("Occurs disagrees with Find")
+	}
+}

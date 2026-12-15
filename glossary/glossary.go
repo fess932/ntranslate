@@ -70,8 +70,10 @@ func (g *Glossary) Save(path string) error {
 }
 
 // Find returns the entries whose source form occurs in text as whole words,
-// ignoring case. A longer form wins over a shorter one it contains, so
-// "Felix Ariel" does not also report "Felix" for the same words.
+// ignoring case, except that a single capitalised word matches only where it
+// is written capitalised: "King" is a title, "king-size" is not. A longer
+// form wins over a shorter one it contains, so "Felix Ariel" does not also
+// report "Felix" for the same words.
 func (g *Glossary) Find(text string) []Entry {
 	lower := strings.ToLower(text)
 	order := make([]int, len(g.Entries))
@@ -97,7 +99,7 @@ func (g *Glossary) Find(text string) []Entry {
 			}
 			start, end := from+k, from+k+len(needle)
 			from = start + 1
-			if !wordEdge(lower, start, end) || anyTaken(taken, start, end) {
+			if !wordEdge(lower, start, end) || anyTaken(taken, start, end) || !e.caseFits(text, lower, start, end) {
 				continue
 			}
 			for j := start; j < end; j++ {
@@ -111,6 +113,40 @@ func (g *Glossary) Find(text string) []Entry {
 	}
 	sort.SliceStable(found, func(a, b int) bool { return found[a].Source < found[b].Source })
 	return found
+}
+
+// Occurs reports whether the entry's source form occurs in text, by the same
+// rule as Find.
+func (e Entry) Occurs(text string) bool {
+	lower := strings.ToLower(text)
+	needle := strings.ToLower(e.Source)
+	if needle == "" {
+		return false
+	}
+	for from := 0; ; {
+		k := strings.Index(lower[from:], needle)
+		if k < 0 {
+			return false
+		}
+		start, end := from+k, from+k+len(needle)
+		if wordEdge(lower, start, end) && e.caseFits(text, lower, start, end) {
+			return true
+		}
+		from = start + 1
+	}
+}
+
+var names = map[string]bool{"": true, "person": true, "place": true, "organization": true, "organisation": true, "creature": true, "nickname": true}
+
+func (e Entry) caseFits(text, lower string, start, end int) bool {
+	if names[e.Kind] || strings.ContainsAny(e.Source, " -") || len(text) != len(lower) {
+		return true
+	}
+	first, _ := utf8.DecodeRuneInString(e.Source)
+	if !unicode.IsUpper(first) {
+		return true
+	}
+	return text[start:end] == e.Source
 }
 
 func wordEdge(s string, start, end int) bool {

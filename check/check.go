@@ -77,9 +77,9 @@ func Terms(src, out []string, terms []glossary.Entry) []Problem {
 
 func termProblems(n int, src, out string, terms []glossary.Entry) []Problem {
 	var ps []Problem
-	lowS, lowT := strings.ToLower(src), strings.ToLower(out)
+	lowT := strings.ToLower(out)
 	for _, e := range terms {
-		if !containsWord(lowS, strings.ToLower(e.Source)) {
+		if !e.Occurs(src) {
 			continue
 		}
 		for _, st := range e.StemsOf() {
