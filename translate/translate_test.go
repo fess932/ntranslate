@@ -3,6 +3,7 @@ package translate
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -18,6 +19,9 @@ type scripted struct {
 
 func (s *scripted) JSON(_ context.Context, _, user string, _ map[string]any, out any) (llm.Usage, error) {
 	s.users = append(s.users, user)
+	if len(s.answers) == 0 {
+		return llm.Usage{}, errors.New("no answer scripted")
+	}
 	a := s.answers[0]
 	s.answers = s.answers[1:]
 	raw, _ := json.Marshal(a)
@@ -246,7 +250,8 @@ func TestAWordTheChapterAlsoWritesInLowercaseIsNotATerm(t *testing.T) {
 			{"en": "Felix", "ru": "Феликс", "kind": "person"},
 			{"en": "Mana", "ru": "Мана", "kind": "system"},
 		}},
-		map[string]any{"issues": []any{}},
+		map[string]any{"problems": []any{}},
+		map[string]any{"notes": []map[string]string{{"en": "Felix", "about": "the hero from Florida"}}},
 	}}
 	g := &glossary.Glossary{Entries: []glossary.Entry{
 		{Source: "Fine", Target: "Изящный", Kind: "other"},
@@ -262,5 +267,11 @@ func TestAWordTheChapterAlsoWritesInLowercaseIsNotATerm(t *testing.T) {
 	}
 	if strings.Join(got, ",") != "Bed,Felix,Mana" {
 		t.Errorf("glossary %v, want the locked Bed, Felix and Mana", got)
+	}
+	if e := g.Entries[1]; e.Source != "Felix" || e.About != "the hero from Florida" {
+		t.Errorf("Felix has no note: %+v", e)
+	}
+	if block := glossaryBlock(g.Entries); !strings.Contains(block, "Felix → Феликс (person) — the hero from Florida") {
+		t.Errorf("the note is not in the prompt:\n%s", block)
 	}
 }

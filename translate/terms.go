@@ -26,6 +26,7 @@ type termsAnswer struct {
 		RU     string `json:"ru"`
 		Kind   string `json:"kind"`
 		Gender string `json:"gender"`
+		About  string `json:"about"`
 	} `json:"terms"`
 }
 
@@ -39,6 +40,7 @@ var termsSchema = map[string]any{
 				"ru":     map[string]any{"type": "string"},
 				"kind":   map[string]any{"type": "string"},
 				"gender": map[string]any{"type": "string"},
+				"about":  map[string]any{"type": "string"},
 			},
 			"required": []string{"en", "ru", "kind"},
 		}},
@@ -58,7 +60,11 @@ func (t *Translator) Terms(ctx context.Context, paragraphs []string, g *glossary
 		return dropped, err
 	}
 	checked, err := t.checkTerms(ctx, paragraphs, g, added)
-	return dropped || len(added) > 0 || checked, err
+	if err != nil {
+		return dropped || len(added) > 0 || checked, err
+	}
+	described, err := t.describe(ctx, paragraphs, g)
+	return dropped || len(added) > 0 || checked || described, err
 }
 
 func (t *Translator) dropOrdinary(paragraphs []string, g *glossary.Glossary) bool {
@@ -112,7 +118,7 @@ func (t *Translator) newTerms(ctx context.Context, paragraphs []string, g *gloss
 			continue
 		}
 		delete(want, strings.ToLower(src))
-		e := glossary.Entry{Source: src, Target: ru, Kind: a.Kind}
+		e := glossary.Entry{Source: src, Target: ru, Kind: a.Kind, About: strings.TrimSpace(a.About)}
 		if g := strings.ToLower(strings.TrimSpace(a.Gender)); a.Kind == "person" && (g == "male" || g == "female") {
 			e.Note = g
 		}

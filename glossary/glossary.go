@@ -22,6 +22,9 @@ type Entry struct {
 	Kind   string `json:"kind,omitempty"`
 	Group  string `json:"group,omitempty"`
 	Note   string `json:"note,omitempty"`
+	// About says what the entry is in the story, in a few words, so the
+	// translator can tell it from the same word in another sense.
+	About string `json:"about,omitempty"`
 	// Stems are what must appear in the translation whatever the case ending;
 	// derived from Target when empty.
 	Stems []string `json:"stems,omitempty"`

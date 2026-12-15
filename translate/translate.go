@@ -289,7 +289,7 @@ func glossaryBlock(terms []glossary.Entry) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("Glossary (use exactly these translations):\n")
+	b.WriteString("Glossary: the names and terms of this story and their forms; use them where the word means this:\n")
 	for _, e := range terms {
 		fmt.Fprintf(&b, "- %s → %s", e.Source, e.Target)
 		var notes []string
@@ -301,6 +301,9 @@ func glossaryBlock(terms []glossary.Entry) string {
 		}
 		if len(notes) > 0 {
 			fmt.Fprintf(&b, " (%s)", strings.Join(notes, "; "))
+		}
+		if e.About != "" {
+			b.WriteString(" — " + e.About)
 		}
 		b.WriteString("\n")
 	}

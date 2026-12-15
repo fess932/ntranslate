@@ -11,4 +11,4 @@ For every name or term give its Russian form in the nominative case, as a Russia
 - A title with a name (Mr. Ariel) is translated whole (мистер Ариэль).
 - When a candidate contains a name that is already in the glossary, use the glossary's Russian form for that part.
 
-Return JSON only: {"terms": [{"en": the candidate exactly as given, "ru": the Russian form, "kind": "person" | "place" | "organisation" | "title" | "skill" | "item" | "system" | "creature" | "other", "gender": for a person "male" or "female" when the sentence shows it (he/she, his/her, Mr./Mrs.), otherwise ""}]}. Include only candidates that are names or terms.
+Return JSON only: {"terms": [{"en": the candidate exactly as given, "ru": the Russian form, "kind": "person" | "place" | "organisation" | "title" | "skill" | "item" | "system" | "creature" | "other", "gender": for a person "male" or "female" when the sentence shows it (he/she, his/her, Mr./Mrs.), otherwise "", "about": what it is in the story, in a few English words from the sentence (a knight of the guild, the hero's rifle, a city in the north)}]}. Include only candidates that are names or terms.
