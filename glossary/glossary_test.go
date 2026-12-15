@@ -54,6 +54,12 @@ func TestCollisionsFindTwoThingsWithOneTranslation(t *testing.T) {
 		{Source: "Felix", Target: "Феликс", Group: "felix"},
 		{Source: "Mr. Felix", Target: "Феликс", Group: "felix"},
 		{Source: "Freedom System", Target: "Система Свободы"},
+		{Source: "Basilisk", Target: "Василиск"},
+		{Source: "Basilisks", Target: "Василиск"},
+		{Source: "Chernobyl", Target: "Чернобыль"},
+		{Source: "Chornobyl", Target: "Чернобыль"},
+		{Source: "Fire Breath", Target: "Огненное Дыхание"},
+		{Source: "Flame Breath", Target: "Огненное Дыхание"},
 	}}
 	got := g.Collisions()
 	if len(got) != 1 || len(got[0]) != 3 || got[0][0].Source != "Liberty" {

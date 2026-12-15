@@ -164,11 +164,71 @@ func (g *Glossary) Collisions() [][]Entry {
 			sources[strings.ToLower(e.Source)] = true
 			groups[e.Group] = true
 		}
-		if len(sources) > 1 && (len(groups) > 1 || groups[""]) {
+		if len(sources) > 1 && (len(groups) > 1 || groups[""]) && hasUnrelated(sources) {
 			out = append(out, es)
 		}
 	}
 	return out
+}
+
+// hasUnrelated says whether two of the sources share no word, where a plural
+// or a spelling a letter or two off (Chernobyl, Chornobyl) counts as shared:
+// those are one thing, Liberty and Freedom are two.
+func hasUnrelated(sources map[string]bool) bool {
+	var list []string
+	for s := range sources {
+		list = append(list, s)
+	}
+	for i, a := range list {
+		for _, b := range list[i+1:] {
+			if !related(a, b) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func related(a, b string) bool {
+	for _, x := range englishWords(a) {
+		for _, y := range englishWords(b) {
+			if x == y || (len(x) > 3 && len(y) > 3 && editDistance(x, y) <= 2) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func englishWords(s string) []string {
+	var out []string
+	for _, w := range strings.FieldsFunc(s, func(r rune) bool { return !isWordRune(r) }) {
+		if len(w) > 3 {
+			w = strings.TrimRight(w, "s")
+		}
+		out = append(out, w)
+	}
+	return out
+}
+
+func editDistance(a, b string) int {
+	prev := make([]int, len(b)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		cur := make([]int, len(b)+1)
+		cur[0] = i
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev = cur
+	}
+	return prev[len(b)]
 }
 
 // StemsOf is what a translation must contain for the entry to count as used:
