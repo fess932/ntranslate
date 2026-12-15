@@ -2,7 +2,7 @@ module github.com/fess932/ntranslate
 
 go 1.27.4
 
-require github.com/fess932/novelkit v0.7.0
+require github.com/fess932/novelkit v0.8.1
 
 require (
 	github.com/go-rod/rod v0.116.2 // indirect

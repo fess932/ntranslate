@@ -104,7 +104,7 @@ func (t *Translated) Book(ctx context.Context, bookID string) (*novel.Book, erro
 			out.Title = meta.Title
 		}
 		if meta.Description != "" {
-			out.Description = meta.Description
+			out.Description = plainDescription(meta.Description)
 		}
 	}
 	return &out, nil
@@ -305,13 +305,25 @@ func (t *Translated) translateBook(ctx context.Context, bookID string, g *glossa
 	}
 	meta = bookMeta{Title: res.Paragraphs[0], Original: b.Title}
 	if len(res.Paragraphs) > 1 {
-		var d strings.Builder
-		for _, p := range res.Paragraphs[1:] {
-			d.WriteString("<p>" + html.EscapeString(p) + "</p>")
-		}
-		meta.Description = d.String()
+		meta.Description = strings.Join(res.Paragraphs[1:], "\n\n")
 	}
 	return writeJSON(path, meta)
+}
+
+// plainDescription is the description as novel.Book carries it, plain text.
+// Versions before v0.6.1 stored it as HTML paragraphs, which an EPUB then
+// showed with the tags in it.
+func plainDescription(d string) string {
+	if !strings.HasPrefix(d, "<p>") {
+		return d
+	}
+	var paragraphs []string
+	for _, p := range strings.Split(markup.HTML(d).PlainText(), "\n\n") {
+		if p = strings.TrimSpace(p); p != "" {
+			paragraphs = append(paragraphs, p)
+		}
+	}
+	return strings.Join(paragraphs, "\n\n")
 }
 
 type record struct {

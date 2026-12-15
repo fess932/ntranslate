@@ -93,6 +93,9 @@ func TestChaptersGrowOneTranslationAtATime(t *testing.T) {
 	if b.Title != "ру Флоридский мужик" || b.OriginalTitle != "Florida Man" || b.Language != "ru" {
 		t.Fatalf("book %+v", b)
 	}
+	if b.Description != "ру Мужик." {
+		t.Fatalf("description %q, want plain text", b.Description)
+	}
 
 	before := len(f.fetched)
 	for range 2 {
@@ -148,5 +151,15 @@ func TestARangeAfterAGapStillListsItsChapters(t *testing.T) {
 	list, _ = ts.Chapters(ctx, "book", "")
 	if len(list) != 3 {
 		t.Fatalf("from 1: list ends at %d, want 3", len(list))
+	}
+}
+
+func TestDescriptionStoredAsHTMLComesBackPlain(t *testing.T) {
+	got := plainDescription("<p>Первый &amp; абзац.\nСтрока.</p><p>Второй.</p>")
+	if want := "Первый & абзац.\nСтрока.\n\nВторой."; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	if got := plainDescription("Уже текст."); got != "Уже текст." {
+		t.Fatalf("plain text changed: %q", got)
 	}
 }
