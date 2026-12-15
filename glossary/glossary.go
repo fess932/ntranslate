@@ -33,11 +33,17 @@ type Entry struct {
 	// Checked entries have had the model's second look once and are not
 	// offered to it again, so a settled form does not drift.
 	Checked bool `json:"checked,omitempty"`
+	// Shared entries come from the glossary common to every book and are
+	// never saved into a book's own.
+	Shared bool `json:"-"`
 }
 
 // Glossary is the set of entries of one book.
 type Glossary struct {
 	Entries []Entry `json:"entries"`
+	// Rejected lists, in the shared glossary, the words the model found to
+	// mean different things in different books, so they are not asked again.
+	Rejected []string `json:"rejected,omitempty"`
 }
 
 // Load reads a glossary file; a missing file is an empty glossary.
@@ -56,12 +62,18 @@ func Load(path string) (*Glossary, error) {
 	return &g, nil
 }
 
-// Save writes the glossary sorted by source form.
+// Save writes the glossary sorted by source form, without shared entries.
 func (g *Glossary) Save(path string) error {
 	sort.SliceStable(g.Entries, func(i, j int) bool {
 		return strings.ToLower(g.Entries[i].Source) < strings.ToLower(g.Entries[j].Source)
 	})
-	raw, err := json.MarshalIndent(g, "", "  ")
+	own := Glossary{Rejected: g.Rejected}
+	for _, e := range g.Entries {
+		if !e.Shared {
+			own.Entries = append(own.Entries, e)
+		}
+	}
+	raw, err := json.MarshalIndent(own, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -116,6 +128,24 @@ func (g *Glossary) Find(text string) []Entry {
 	}
 	sort.SliceStable(found, func(a, b int) bool { return found[a].Source < found[b].Source })
 	return found
+}
+
+// With returns the glossary with the shared entries added, each marked
+// Shared, except where the glossary has its own entry for the same word: a
+// book's own sense of a word wins over the common one.
+func (g *Glossary) With(shared *Glossary) *Glossary {
+	out := &Glossary{Entries: append([]Entry(nil), g.Entries...), Rejected: g.Rejected}
+	own := map[string]bool{}
+	for _, e := range g.Entries {
+		own[strings.ToLower(e.Source)] = true
+	}
+	for _, e := range shared.Entries {
+		if !own[strings.ToLower(e.Source)] {
+			e.Shared = true
+			out.Entries = append(out.Entries, e)
+		}
+	}
+	return out
 }
 
 // Occurs reports whether the entry's source form occurs in text, by the same

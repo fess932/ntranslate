@@ -275,3 +275,36 @@ func TestAWordTheChapterAlsoWritesInLowercaseIsNotATerm(t *testing.T) {
 		t.Errorf("the note is not in the prompt:\n%s", block)
 	}
 }
+
+func TestWordsThreeBooksAgreeOnReachTheSharedGlossary(t *testing.T) {
+	book := func(level string) *glossary.Glossary {
+		return &glossary.Glossary{Entries: []glossary.Entry{
+			{Source: "Level", Target: level, Kind: "system", About: "a stage of strength"},
+			{Source: "Felix", Target: "Феликс", Kind: "person"},
+			{Source: "Guild", Target: "Гильдия", Kind: "organisation"},
+			{Source: "Aura", Target: "Аура", Kind: "system"},
+		}}
+	}
+	books := []*glossary.Glossary{book("Уровень"), book("Уровень"), book("Уровень"), book("Ступень")}
+	m := &scripted{answers: []any{map[string]any{"terms": []map[string]any{
+		{"en": "Level", "shared": true, "about": "a stage of a character's strength"},
+		{"en": "Aura", "shared": false, "about": ""},
+	}}}}
+	shared := &glossary.Glossary{}
+	changed, err := New(m).Promote(context.Background(), books, shared)
+	if err != nil || !changed {
+		t.Fatalf("changed %v, err %v", changed, err)
+	}
+	if !strings.Contains(m.users[0], `"en": "Level"`) || strings.Contains(m.users[0], "Felix") || strings.Contains(m.users[0], "Guild") {
+		t.Errorf("candidates sent:\n%s", m.users[0])
+	}
+	if len(shared.Entries) != 1 || shared.Entries[0].Target != "Уровень" || shared.Entries[0].Kind != "system" {
+		t.Errorf("shared %+v", shared.Entries)
+	}
+	if strings.Join(shared.Rejected, ",") != "Aura" {
+		t.Errorf("rejected %v", shared.Rejected)
+	}
+	if changed, _ := New(m).Promote(context.Background(), books, shared); changed || len(m.users) != 1 {
+		t.Errorf("asked again: changed %v after %d calls", changed, len(m.users))
+	}
+}

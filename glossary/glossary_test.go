@@ -1,6 +1,7 @@
 package glossary
 
 import (
+	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -77,5 +78,25 @@ func TestACapitalisedWordMatchesOnlyWhereItIsCapitalised(t *testing.T) {
 	}
 	if (Entry{Source: "King", Kind: "title"}).Occurs("a king-size bed") || !(Entry{Source: "King", Kind: "title"}).Occurs("Long live the King!") {
 		t.Error("Occurs disagrees with Find")
+	}
+}
+
+func TestABooksOwnSenseWinsAndSharedEntriesStayOutOfItsFile(t *testing.T) {
+	own := &Glossary{Entries: []Entry{{Source: "Level", Target: "Ступень", Kind: "system"}}}
+	shared := &Glossary{Entries: []Entry{{Source: "Level", Target: "Уровень", Kind: "system"}, {Source: "Quest", Target: "Квест", Kind: "system"}}}
+	g := own.With(shared)
+	if len(g.Entries) != 2 || g.Entries[0].Target != "Ступень" || !g.Entries[1].Shared {
+		t.Fatalf("merged %+v", g.Entries)
+	}
+	path := filepath.Join(t.TempDir(), "glossary.json")
+	if err := g.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	back, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(back.Entries) != 1 || back.Entries[0].Source != "Level" {
+		t.Errorf("saved %+v, want only the book's own Level", back.Entries)
 	}
 }

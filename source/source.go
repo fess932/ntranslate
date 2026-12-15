@@ -384,10 +384,15 @@ func (t *Translated) translate(ctx context.Context, bookID, editionID string, ci
 	}
 	paragraphs, input := chapterInput(ch, ci)
 	glossaryPath := filepath.Join(t.bookDir(bookID), "glossary.json")
-	g, err := glossary.Load(glossaryPath)
+	own, err := glossary.Load(glossaryPath)
 	if err != nil {
 		return fmt.Errorf("glossary: %w", err)
 	}
+	shared, err := glossary.Load(t.sharedPath())
+	if err != nil {
+		return fmt.Errorf("shared glossary: %w", err)
+	}
+	g := own.With(shared)
 	changed, err := t.tr.Terms(ctx, paragraphs, g)
 	if errors.Is(err, llm.ErrUnavailable) || ctx.Err() != nil {
 		return err
@@ -429,7 +434,11 @@ func (t *Translated) translate(ctx context.Context, bookID, editionID string, ci
 	for _, p := range res.Problems {
 		rec.Problems = append(rec.Problems, p.String())
 	}
-	return writeJSON(t.chapterPath(bookID, editionID, ci), rec)
+	if err := writeJSON(t.chapterPath(bookID, editionID, ci), rec); err != nil {
+		return err
+	}
+	_ = t.promote(ctx)
+	return nil
 }
 
 // StoryChapters is how many summaries of the chapters before one go into
@@ -650,6 +659,32 @@ func (t *Translated) original(ctx context.Context, bookID, editionID string, fre
 	t.lists[k] = listCache{at: time.Now(), list: list}
 	t.mu.Unlock()
 	return append([]novel.ChapterInfo(nil), list...), nil
+}
+
+func (t *Translated) sharedPath() string { return filepath.Join(t.root, "shared-glossary.json") }
+
+// promote offers the shared glossary what the books' own glossaries agree on.
+// A failure leaves the shared glossary as it was; the next chapter tries again.
+func (t *Translated) promote(ctx context.Context) error {
+	paths, _ := filepath.Glob(filepath.Join(t.root, "*", "*", "glossary.json"))
+	if len(paths) < translate.MinBooks {
+		return nil
+	}
+	var books []*glossary.Glossary
+	for _, p := range paths {
+		if g, err := glossary.Load(p); err == nil {
+			books = append(books, g)
+		}
+	}
+	shared, err := glossary.Load(t.sharedPath())
+	if err != nil {
+		return err
+	}
+	changed, err := t.tr.Promote(ctx, books, shared)
+	if err != nil || !changed {
+		return err
+	}
+	return shared.Save(t.sharedPath())
 }
 
 // BookDir is where the translations of a book and its glossary.json live.
