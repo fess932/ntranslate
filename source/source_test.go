@@ -17,6 +17,14 @@ import (
 type fakeSource struct {
 	chapters []novel.ChapterInfo
 	fetched  []int
+	junk     string
+}
+
+func (f *fakeSource) clean(h string) markup.HTML {
+	if f.junk != "" {
+		h = strings.ReplaceAll(h, f.junk, "")
+	}
+	return markup.HTML(h)
 }
 
 func (f *fakeSource) ID() string                                           { return "fake" }
@@ -26,7 +34,9 @@ func (f *fakeSource) Search(context.Context, string) ([]novel.Book, error) { ret
 func (f *fakeSource) Fetch(context.Context, string) ([]byte, string, error) {
 	return nil, "", novel.ErrNotFound
 }
-func (f *fakeSource) DecodeChapter([]byte) (*novel.Chapter, error) { return nil, novel.ErrUnsupported }
+func (f *fakeSource) DecodeChapter(raw []byte) (*novel.Chapter, error) {
+	return &novel.Chapter{Content: f.clean(string(raw)), Raw: raw}, nil
+}
 func (f *fakeSource) Book(context.Context, string) (*novel.Book, error) {
 	return &novel.Book{ID: "book", Title: "Florida Man", Language: "en", Description: "<p>A man.</p>"}, nil
 }
@@ -35,7 +45,8 @@ func (f *fakeSource) Chapters(context.Context, string, string) ([]novel.ChapterI
 }
 func (f *fakeSource) Chapter(_ context.Context, _, _ string, ci novel.ChapterInfo) (*novel.Chapter, error) {
 	f.fetched = append(f.fetched, ci.Index)
-	return &novel.Chapter{Info: ci, Content: markup.HTML("<p>" + ci.Name + "</p><p>He walked " + ci.Number + ".</p>")}, nil
+	h := "<p>" + ci.Name + "</p><p>He walked " + ci.Number + ". Read on site.com</p>"
+	return &novel.Chapter{Info: ci, Content: f.clean(h), Raw: []byte(h)}, nil
 }
 
 type echoModel struct{}
@@ -224,5 +235,28 @@ func TestRetranslateServesTheOldTextUntilTheNewIsWritten(t *testing.T) {
 	}
 	if p, _ := tr.Progress(ctx, "book", "", 0, 0); p.Queued != 0 || p.Next != 3 {
 		t.Errorf("after the retranslation, progress %+v", p)
+	}
+}
+
+func TestRetranslateReadsTheKeptOriginalAndCleansItAgain(t *testing.T) {
+	ctx := context.Background()
+	tr, f := newTranslated(t, 2)
+	if _, err := tr.Next(ctx, "book", "", 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.Retranslate("book", "", f.chapters[0]); err != nil {
+		t.Fatal(err)
+	}
+	f.junk = " Read on site.com"
+	tr.tr = translate.New(prefixModel("новый"))
+	if ci, err := tr.Next(ctx, "book", "", 0, 0); err != nil || ci == nil || ci.Index != 1 {
+		t.Fatalf("next took %+v, %v", ci, err)
+	}
+	if len(f.fetched) != 1 {
+		t.Errorf("chapters downloaded: %v; a retranslation must read the kept original", f.fetched)
+	}
+	ch, _ := tr.Chapter(ctx, "book", "", f.chapters[0])
+	if text := ch.Content.PlainText(); !strings.Contains(text, "новый He walked 1.") || strings.Contains(text, "site.com") {
+		t.Errorf("the cleanup of today was not applied to the kept original: %q", text)
 	}
 }

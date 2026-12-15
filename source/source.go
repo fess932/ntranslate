@@ -269,10 +269,9 @@ func (t *Translated) Next(ctx context.Context, bookID, editionID string, from, t
 }
 
 func (t *Translated) translate(ctx context.Context, bookID, editionID string, ci novel.ChapterInfo) error {
-	t.tr.Report(translate.Step{Stage: translate.StageDownload})
-	ch, err := t.src.Chapter(ctx, bookID, editionID, ci)
+	ch, err := t.sourceChapter(ctx, bookID, editionID, ci)
 	if err != nil {
-		return fmt.Errorf("download chapter %d: %w", ci.Index, err)
+		return err
 	}
 	paragraphs := splitParagraphs(ch.Content.PlainText())
 	if len(paragraphs) > 0 && sameText(paragraphs[0], ci.Name, ci.Title()) {
@@ -322,6 +321,35 @@ func (t *Translated) translate(ctx context.Context, bookID, editionID string, ci
 		rec.Problems = append(rec.Problems, p.String())
 	}
 	return writeJSON(t.chapterPath(bookID, editionID, ci), rec)
+}
+
+// sourceChapter returns the original chapter. The site's response is kept
+// beside the translation the first time it is downloaded; after that it is
+// only decoded again, so a retranslation downloads nothing and an improved
+// parser or cleanup in the source applies to the stored response.
+func (t *Translated) sourceChapter(ctx context.Context, bookID, editionID string, ci novel.ChapterInfo) (*novel.Chapter, error) {
+	path := t.originalPath(bookID, editionID, ci)
+	if raw, err := os.ReadFile(path); err == nil {
+		if ch, err := t.src.DecodeChapter(raw); err == nil {
+			return ch, nil
+		}
+	}
+	t.tr.Report(translate.Step{Stage: translate.StageDownload})
+	ch, err := t.src.Chapter(ctx, bookID, editionID, ci)
+	if err != nil {
+		return nil, fmt.Errorf("download chapter %d: %w", ci.Index, err)
+	}
+	if len(ch.Raw) > 0 {
+		if err := writeFile(path, ch.Raw); err != nil {
+			return nil, fmt.Errorf("keep the original of chapter %d: %w", ci.Index, err)
+		}
+	}
+	return ch, nil
+}
+
+func (t *Translated) originalPath(bookID, editionID string, ci novel.ChapterInfo) string {
+	path := t.chapterPath(bookID, editionID, ci)
+	return filepath.Join(filepath.Dir(path), "original", strings.TrimSuffix(filepath.Base(path), ".json")+".raw")
 }
 
 type bookMeta struct {
@@ -485,11 +513,15 @@ func readJSON(path string, v any) error {
 }
 
 func writeJSON(path string, v any) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
 	raw, err := json.MarshalIndent(v, "", " ")
 	if err != nil {
+		return err
+	}
+	return writeFile(path, raw)
+}
+
+func writeFile(path string, raw []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 	tmp := path + ".tmp"
