@@ -56,6 +56,17 @@ func (f *fakeSource) Chapter(_ context.Context, _, _ string, ci novel.ChapterInf
 type echoModel struct{}
 
 func (echoModel) JSON(_ context.Context, _, user string, _ map[string]any, out any) (llm.Usage, error) {
+	if names, ok := strings.CutPrefix(user, "Names:\n"); ok {
+		var src []string
+		if err := json.Unmarshal([]byte(names), &src); err != nil {
+			return llm.Usage{}, err
+		}
+		for k, s := range src {
+			src[k] = "en " + s
+		}
+		raw, _ := json.Marshal(map[string]any{"names": src})
+		return llm.Usage{}, json.Unmarshal(raw, out)
+	}
 	i := strings.LastIndex(user, "):\n")
 	var src []string
 	if err := json.Unmarshal([]byte(user[i+3:]), &src); err != nil {
@@ -387,7 +398,7 @@ func TestPrepareTranslatesTheTitleBeforeAnyChapter(t *testing.T) {
 	}
 }
 
-func TestForeignAuthorsAreTranslatedWithTheTitle(t *testing.T) {
+func TestForeignAuthorsGetEnglishNames(t *testing.T) {
 	ctx := context.Background()
 	tr, f := newTranslated(t, 1)
 	f.authors = []string{"魔性沧月", "Hunter Mythos"}
@@ -395,12 +406,12 @@ func TestForeignAuthorsAreTranslatedWithTheTitle(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := tr.Book(ctx, "book")
-	if b.Title != "ру Флоридский мужик" || b.Description != "ру Мужик." || len(b.Authors) != 2 || b.Authors[0] != "ру 魔性沧月" || b.Authors[1] != "Hunter Mythos" {
+	if b.Title != "ру Флоридский мужик" || b.Description != "ру Мужик." || len(b.Authors) != 2 || b.Authors[0] != "en 魔性沧月" || b.Authors[1] != "Hunter Mythos" {
 		t.Fatalf("book %+v", b)
 	}
 }
 
-func TestAuthorsAreTranslatedForABookPreparedBefore(t *testing.T) {
+func TestAuthorsGetNamesForABookPreparedBefore(t *testing.T) {
 	ctx := context.Background()
 	tr, f := newTranslated(t, 1)
 	if err := writeJSON(filepath.Join(tr.bookDir("book"), "book.json"), bookMeta{Title: "Старое", Original: "Florida Man"}); err != nil {
@@ -411,7 +422,26 @@ func TestAuthorsAreTranslatedForABookPreparedBefore(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := tr.Book(ctx, "book")
-	if b.Title != "Старое" || len(b.Authors) != 1 || b.Authors[0] != "ру 魔性沧月" {
+	if b.Title != "Старое" || len(b.Authors) != 1 || b.Authors[0] != "en 魔性沧月" {
+		t.Fatalf("book %+v", b)
+	}
+}
+
+func TestTheOwnersEditWins(t *testing.T) {
+	ctx := context.Background()
+	tr, f := newTranslated(t, 1)
+	f.authors = []string{"魔性沧月"}
+	if err := tr.Prepare(ctx, "book"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.SetBook("book", Edit{Title: "Своё", Authors: []string{"Moxing Cangyue"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tr.Next(ctx, "book", "", 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := tr.Book(ctx, "book")
+	if b.Title != "Своё" || b.Description != "ру Мужик." || len(b.Authors) != 1 || b.Authors[0] != "Moxing Cangyue" {
 		t.Fatalf("book %+v", b)
 	}
 }

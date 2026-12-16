@@ -111,8 +111,19 @@ func (t *Translated) Book(ctx context.Context, bookID string) (*novel.Book, erro
 		}
 		out.Authors = append([]string(nil), b.Authors...)
 		for i, a := range out.Authors {
-			if tr := meta.Authors[a]; tr != "" {
-				out.Authors[i] = tr
+			if en := meta.Names[a]; en != "" {
+				out.Authors[i] = en
+			}
+		}
+		if e := meta.Edited; e != nil {
+			if e.Title != "" {
+				out.Title = e.Title
+			}
+			if e.Description != "" {
+				out.Description = e.Description
+			}
+			if len(e.Authors) > 0 {
+				out.Authors = append([]string(nil), e.Authors...)
 			}
 		}
 	}
@@ -580,7 +591,16 @@ type bookMeta struct {
 	Title       string            `json:"title"`
 	Description string            `json:"description"`
 	Original    string            `json:"original_title"`
-	Authors     map[string]string `json:"authors"`
+	Names       map[string]string `json:"author_names"`
+	Edited      *Edit             `json:"edited,omitempty"`
+}
+
+// Edit is what the owner wrote over the translated details by hand. It wins
+// over the translation and is never overwritten by it.
+type Edit struct {
+	Title       string   `json:"title,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Authors     []string `json:"authors,omitempty"`
 }
 
 // translateBook translates the title and description once, before the first
@@ -636,12 +656,23 @@ func (t *Translated) translateBook(ctx context.Context, bookID string, g *glossa
 	path := filepath.Join(t.bookDir(bookID), "book.json")
 	var meta bookMeta
 	have := readJSON(path, &meta) == nil
-	if have && meta.Authors != nil {
+	if have && meta.Names != nil && meta.Title != "" {
 		return nil
 	}
 	b, err := t.src.Book(ctx, bookID)
 	if err != nil {
 		return err
+	}
+	if meta.Title == "" {
+		desc := splitParagraphs(markup.HTML(b.Description).PlainText())
+		res, err := t.tr.Translate(ctx, translate.Chapter{Paragraphs: append([]string{b.Title}, desc...), Glossary: g})
+		if err != nil {
+			return fmt.Errorf("translate the title: %w", err)
+		}
+		meta.Title, meta.Original = res.Paragraphs[0], b.Title
+		if len(res.Paragraphs) > 1 {
+			meta.Description = strings.Join(res.Paragraphs[1:], "\n\n")
+		}
 	}
 	var names []string
 	for _, a := range b.Authors {
@@ -649,28 +680,28 @@ func (t *Translated) translateBook(ctx context.Context, bookID string, g *glossa
 			names = append(names, a)
 		}
 	}
-	input := names
-	desc := splitParagraphs(markup.HTML(b.Description).PlainText())
-	if !have {
-		input = append(append([]string{b.Title}, names...), desc...)
-	}
-	meta.Authors = map[string]string{}
-	if len(input) == 0 {
-		return writeJSON(path, meta)
-	}
-	res, err := t.tr.Translate(ctx, translate.Chapter{Paragraphs: input, Glossary: g})
+	english, err := t.tr.EnglishNames(ctx, names)
 	if err != nil {
-		return fmt.Errorf("translate the title: %w", err)
+		return fmt.Errorf("author names: %w", err)
 	}
-	out := res.Paragraphs
-	if !have {
-		meta.Title, meta.Original, out = out[0], b.Title, out[1:]
-	}
+	meta.Names = map[string]string{}
 	for i, a := range names {
-		meta.Authors[a] = strings.TrimSpace(out[i])
+		meta.Names[a] = english[i]
 	}
-	if !have && len(out) > len(names) {
-		meta.Description = strings.Join(out[len(names):], "\n\n")
+	return writeJSON(path, meta)
+}
+
+// SetBook writes the owner's own title, description and authors over the
+// translated ones; an empty field keeps the translation.
+func (t *Translated) SetBook(bookID string, e Edit) error {
+	path := filepath.Join(t.bookDir(bookID), "book.json")
+	var meta bookMeta
+	if err := readJSON(path, &meta); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	meta.Edited = &e
+	if err := os.MkdirAll(t.bookDir(bookID), 0o755); err != nil {
+		return err
 	}
 	return writeJSON(path, meta)
 }
