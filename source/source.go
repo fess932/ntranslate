@@ -26,6 +26,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/fess932/novelkit/markup"
 	"github.com/fess932/novelkit/novel"
@@ -107,6 +108,12 @@ func (t *Translated) Book(ctx context.Context, bookID string) (*novel.Book, erro
 		}
 		if meta.Description != "" {
 			out.Description = plainDescription(meta.Description)
+		}
+		out.Authors = append([]string(nil), b.Authors...)
+		for i, a := range out.Authors {
+			if tr := meta.Authors[a]; tr != "" {
+				out.Authors[i] = tr
+			}
 		}
 	}
 	return &out, nil
@@ -570,9 +577,10 @@ func (t *Translated) originalPath(bookID, editionID string, ci novel.ChapterInfo
 }
 
 type bookMeta struct {
-	Title       string `json:"title"`
-	Description string `json:"description"`
-	Original    string `json:"original_title"`
+	Title       string            `json:"title"`
+	Description string            `json:"description"`
+	Original    string            `json:"original_title"`
+	Authors     map[string]string `json:"authors"`
 }
 
 // translateBook translates the title and description once, before the first
@@ -627,23 +635,55 @@ func (t *Translated) Prepare(ctx context.Context, bookID string) error {
 func (t *Translated) translateBook(ctx context.Context, bookID string, g *glossary.Glossary) error {
 	path := filepath.Join(t.bookDir(bookID), "book.json")
 	var meta bookMeta
-	if readJSON(path, &meta) == nil {
+	have := readJSON(path, &meta) == nil
+	if have && meta.Authors != nil {
 		return nil
 	}
 	b, err := t.src.Book(ctx, bookID)
 	if err != nil {
 		return err
 	}
+	var names []string
+	for _, a := range b.Authors {
+		if foreignName(a) {
+			names = append(names, a)
+		}
+	}
+	input := names
 	desc := splitParagraphs(markup.HTML(b.Description).PlainText())
-	res, err := t.tr.Translate(ctx, translate.Chapter{Paragraphs: append([]string{b.Title}, desc...), Glossary: g})
+	if !have {
+		input = append(append([]string{b.Title}, names...), desc...)
+	}
+	meta.Authors = map[string]string{}
+	if len(input) == 0 {
+		return writeJSON(path, meta)
+	}
+	res, err := t.tr.Translate(ctx, translate.Chapter{Paragraphs: input, Glossary: g})
 	if err != nil {
 		return fmt.Errorf("translate the title: %w", err)
 	}
-	meta = bookMeta{Title: res.Paragraphs[0], Original: b.Title}
-	if len(res.Paragraphs) > 1 {
-		meta.Description = strings.Join(res.Paragraphs[1:], "\n\n")
+	out := res.Paragraphs
+	if !have {
+		meta.Title, meta.Original, out = out[0], b.Title, out[1:]
+	}
+	for i, a := range names {
+		meta.Authors[a] = strings.TrimSpace(out[i])
+	}
+	if !have && len(out) > len(names) {
+		meta.Description = strings.Join(out[len(names):], "\n\n")
 	}
 	return writeJSON(path, meta)
+}
+
+// foreignName is a name in a script a Russian reader cannot read, so it is
+// translated with the title; Latin and Cyrillic names stay as they are.
+func foreignName(name string) bool {
+	for _, r := range name {
+		if unicode.IsLetter(r) && !unicode.In(r, unicode.Latin, unicode.Cyrillic) {
+			return true
+		}
+	}
+	return false
 }
 
 // plainDescription is the description as novel.Book carries it, plain text.

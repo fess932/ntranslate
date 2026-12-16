@@ -18,6 +18,7 @@ import (
 )
 
 type fakeSource struct {
+	authors  []string
 	chapters []novel.ChapterInfo
 	fetched  []int
 	junk     string
@@ -41,7 +42,7 @@ func (f *fakeSource) DecodeChapter(raw []byte) (*novel.Chapter, error) {
 	return &novel.Chapter{Content: f.clean(string(raw)), Raw: raw}, nil
 }
 func (f *fakeSource) Book(context.Context, string) (*novel.Book, error) {
-	return &novel.Book{ID: "book", Title: "Florida Man", Language: "en", Description: "<p>A man.</p>"}, nil
+	return &novel.Book{ID: "book", Title: "Florida Man", Language: "en", Description: "<p>A man.</p>", Authors: f.authors}, nil
 }
 func (f *fakeSource) Chapters(context.Context, string, string) ([]novel.ChapterInfo, error) {
 	return append([]novel.ChapterInfo(nil), f.chapters...), nil
@@ -383,5 +384,34 @@ func TestPrepareTranslatesTheTitleBeforeAnyChapter(t *testing.T) {
 	}
 	if p, _ := tr.Progress(ctx, "book", "", 0, 0); p.Translated != 0 || p.Next != 1 {
 		t.Fatalf("progress %+v", p)
+	}
+}
+
+func TestForeignAuthorsAreTranslatedWithTheTitle(t *testing.T) {
+	ctx := context.Background()
+	tr, f := newTranslated(t, 1)
+	f.authors = []string{"魔性沧月", "Hunter Mythos"}
+	if err := tr.Prepare(ctx, "book"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := tr.Book(ctx, "book")
+	if b.Title != "ру Флоридский мужик" || b.Description != "ру Мужик." || len(b.Authors) != 2 || b.Authors[0] != "ру 魔性沧月" || b.Authors[1] != "Hunter Mythos" {
+		t.Fatalf("book %+v", b)
+	}
+}
+
+func TestAuthorsAreTranslatedForABookPreparedBefore(t *testing.T) {
+	ctx := context.Background()
+	tr, f := newTranslated(t, 1)
+	if err := writeJSON(filepath.Join(tr.bookDir("book"), "book.json"), bookMeta{Title: "Старое", Original: "Florida Man"}); err != nil {
+		t.Fatal(err)
+	}
+	f.authors = []string{"魔性沧月"}
+	if _, err := tr.Next(ctx, "book", "", 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := tr.Book(ctx, "book")
+	if b.Title != "Старое" || len(b.Authors) != 1 || b.Authors[0] != "ру 魔性沧月" {
+		t.Fatalf("book %+v", b)
 	}
 }
