@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/fess932/ntranslate/glossary"
 	"github.com/fess932/ntranslate/llm"
@@ -364,5 +365,16 @@ func TestWordsThreeBooksAgreeOnReachTheSharedGlossary(t *testing.T) {
 	}
 	if changed, _ := New(m).Promote(context.Background(), books, shared); changed || len(m.users) != 1 {
 		t.Errorf("asked again: changed %v after %d calls", changed, len(m.users))
+	}
+}
+
+func TestAnswerTokensFitChinese(t *testing.T) {
+	zh := mustJSON([]string{strings.Repeat("他走进房间，看见一只黑狗。", 300)})
+	if got := answerTokens(zh); got < utf8.RuneCountInString(zh)+512 {
+		t.Errorf("Chinese budget %d for %d runes: a Russian answer runs about a token per character", got, utf8.RuneCountInString(zh))
+	}
+	en := mustJSON([]string{strings.Repeat("He walked into the room and saw a black dog. ", 100)})
+	if got := answerTokens(en); got != utf8.RuneCountInString(en)*3/4+512 {
+		t.Errorf("English budget changed: %d", got)
 	}
 }

@@ -216,7 +216,11 @@ func squeezed(ps []string) []string {
 // answerTokens is how long an answer to src may grow: about three times what
 // a translation takes, so a model caught repeating itself is stopped early.
 func answerTokens(srcJSON string) int {
-	return utf8.RuneCountInString(srcJSON)*3/4 + 512
+	n := utf8.RuneCountInString(srcJSON)
+	if glossary.Chinese(srcJSON) {
+		return n*3/2 + 512
+	}
+	return n*3/4 + 512
 }
 
 func (t *Translator) piece(ctx context.Context, src []string, g *glossary.Glossary, extra string, res *Result) ([]string, []check.Problem, error) {
