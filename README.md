@@ -23,7 +23,9 @@ module only translates.
 - `typo` — Russian typography whatever the model returned: a line of dialogue
   opens with an em dash, quotes are «ёлочки», no stray quotation marks.
 - `translate` — splits a chapter into pieces, translates, checks, and retries
-  with the problems listed until the piece passes or attempts run out.
+  with the problems listed until the piece passes or attempts run out; a missed
+  glossary term alone is kept, and a lost paragraph count or an answer cut off
+  at the limit splits the piece in halves at once.
 
 ```sh
 go install github.com/fess932/ntranslate/cmd/ntranslate@latest

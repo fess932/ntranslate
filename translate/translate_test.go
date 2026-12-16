@@ -54,11 +54,23 @@ func TestRetriesWithTheProblemsUntilClean(t *testing.T) {
 	}
 }
 
+func TestAMissedGlossaryTermAloneIsKeptWithoutRetrying(t *testing.T) {
+	m := &scripted{answers: []any{map[string]any{"paragraphs": []string{"Он встал.", "Король нахмурился."}}}}
+	g := &glossary.Glossary{Entries: []glossary.Entry{{Source: "Felix Ariel", Target: "Феликс Ариэль"}}}
+	res, err := New(m).Translate(context.Background(), Chapter{Paragraphs: []string{"Felix Ariel stood up.", "The king frowned."}, Glossary: g})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Calls != 1 || len(res.Problems) != 1 || !res.Problems[0].Glossary() {
+		t.Fatalf("problems %v after %d calls", res.Problems, res.Calls)
+	}
+}
+
 func TestKeepsBestAttemptWhenNoneIsClean(t *testing.T) {
 	m := &scripted{answers: []any{
-		map[string]any{"paragraphs": []string{"один", "два", "три"}},
 		map[string]any{"paragraphs": []string{"Он встал с crew cut.", "Король —"}},
 		map[string]any{"paragraphs": []string{"Он встал.", "Король —"}},
+		map[string]any{"paragraphs": []string{"Он встал с crew cut.", "Король —"}},
 	}}
 	res, err := New(m).Translate(context.Background(), Chapter{Paragraphs: []string{"He stood up.", "The king frowned."}})
 	if err != nil {
@@ -79,7 +91,7 @@ func TestSplitKeepsParagraphsWhole(t *testing.T) {
 func TestPieceThatLosesAParagraphIsTranslatedInHalves(t *testing.T) {
 	merged := map[string]any{"paragraphs": []string{"Он встал. Король нахмурился.", "Ушёл."}}
 	m := &scripted{answers: []any{
-		merged, merged, merged,
+		merged,
 		map[string]any{"paragraphs": []string{"Он встал."}},
 		map[string]any{"paragraphs": []string{"Король нахмурился.", "Ушёл."}},
 	}}
@@ -88,7 +100,7 @@ func TestPieceThatLosesAParagraphIsTranslatedInHalves(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"Он встал.", "Король нахмурился.", "Ушёл."}
-	if strings.Join(res.Paragraphs, "|") != strings.Join(want, "|") || res.Calls != 5 {
+	if strings.Join(res.Paragraphs, "|") != strings.Join(want, "|") || res.Calls != 3 {
 		t.Fatalf("got %v after %d calls", res.Paragraphs, res.Calls)
 	}
 }
@@ -125,7 +137,7 @@ func TestAPieceTheModelLoopsOnIsCutShortThenSplitDownToSentences(t *testing.T) {
 	if strings.Join(res.Paragraphs, "|") != "RU Before.|RU Loop here. RU Fine too." {
 		t.Errorf("got %q", res.Paragraphs)
 	}
-	if m.limits[0].MaxTokens == 0 || m.limits[0].NoRepeats || !m.limits[1].NoRepeats || m.limits[1].Temperature == 0 {
+	if len(m.limits) < 4 || m.limits[0].MaxTokens == 0 || m.limits[0].NoRepeats || m.limits[1].NoRepeats || !m.limits[3].NoRepeats || m.limits[3].Temperature == 0 {
 		t.Errorf("limits per attempt: %+v", m.limits)
 	}
 }

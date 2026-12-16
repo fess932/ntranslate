@@ -25,6 +25,12 @@ func (p Problem) String() string {
 	return fmt.Sprintf("paragraph %d: %s", p.Paragraph, p.Text)
 }
 
+// Glossary tells a missed glossary term apart from the other problems. A
+// retry seldom fixes it: Russian prose says "он" where Chinese repeats a name.
+func (p Problem) Glossary() bool {
+	return strings.HasPrefix(p.Text, "glossary:")
+}
+
 // Translation checks out against src; terms are the glossary entries found in src.
 func Translation(src, out []string, terms []glossary.Entry) []Problem {
 	if len(out) != len(src) {

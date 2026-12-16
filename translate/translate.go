@@ -115,8 +115,9 @@ var paragraphsSchema = map[string]any{
 	"required": []string{"paragraphs"},
 }
 
-// fitted translates a piece and, when the model keeps losing or merging
-// paragraphs in it, translates its halves apart: a shorter request keeps the
+// fitted translates a piece and, when the model loses or merges paragraphs
+// in it or runs into the answer limit, translates its halves apart at once,
+// since asking again for the same piece seldom helps: a shorter request keeps the
 // count straight, and a chapter never stalls on one stubborn piece.
 func (t *Translator) fitted(ctx context.Context, src []string, g *glossary.Glossary, extra string, res *Result) ([]string, []check.Problem, error) {
 	out, problems, err := t.piece(ctx, src, g, extra, res)
@@ -258,6 +259,9 @@ func (t *Translator) piece(ctx context.Context, src []string, g *glossary.Glossa
 			lastErr = err
 			t.logf("piece %d/%d attempt %d failed after %s: %v", step.Piece, step.Pieces, attempt, took, err)
 			if errors.Is(err, llm.ErrTruncated) {
+				if len(src) > 1 {
+					break
+				}
 				limits.Temperature, limits.NoRepeats = 0.7, true
 			}
 			continue
@@ -275,7 +279,7 @@ func (t *Translator) piece(ctx context.Context, src []string, g *glossary.Glossa
 		if best == nil || better(problems, bestProblems, len(out) == len(src), len(best) == len(src)) {
 			best, bestProblems = out, problems
 		}
-		if len(problems) == 0 {
+		if len(problems) == 0 || len(out) == len(src) && onlyGlossary(problems) || len(out) != len(src) && len(src) > 1 {
 			break
 		}
 		user = header + "Paragraphs (" + fmt.Sprint(len(src)) + "):\n" + srcJSON +
@@ -289,6 +293,15 @@ func (t *Translator) piece(ctx context.Context, src []string, g *glossary.Glossa
 		return nil, nil, fmt.Errorf("%w: %s", errParagraphCount, list(bestProblems))
 	}
 	return best, bestProblems, nil
+}
+
+func onlyGlossary(ps []check.Problem) bool {
+	for _, p := range ps {
+		if !p.Glossary() {
+			return false
+		}
+	}
+	return true
 }
 
 func better(p, bestP []check.Problem, fits, bestFits bool) bool {
