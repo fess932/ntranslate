@@ -691,6 +691,15 @@ func (t *Translated) translateBook(ctx context.Context, bookID string, g *glossa
 	return writeJSON(path, meta)
 }
 
+// Edited is the owner's own edit of the book's details, empty when none.
+func (t *Translated) Edited(bookID string) Edit {
+	var meta bookMeta
+	if readJSON(filepath.Join(t.bookDir(bookID), "book.json"), &meta) != nil || meta.Edited == nil {
+		return Edit{}
+	}
+	return *meta.Edited
+}
+
 // SetBook writes the owner's own title, description and authors over the
 // translated ones; an empty field keeps the translation.
 func (t *Translated) SetBook(bookID string, e Edit) error {

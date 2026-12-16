@@ -440,6 +440,9 @@ func TestTheOwnersEditWins(t *testing.T) {
 	if _, err := tr.Next(ctx, "book", "", 0, 0); err != nil {
 		t.Fatal(err)
 	}
+	if e := tr.Edited("book"); e.Title != "Своё" {
+		t.Fatalf("edit %+v", e)
+	}
 	b, _ := tr.Book(ctx, "book")
 	if b.Title != "Своё" || b.Description != "ру Мужик." || len(b.Authors) != 1 || b.Authors[0] != "Moxing Cangyue" {
 		t.Fatalf("book %+v", b)
