@@ -346,7 +346,7 @@ func TestAChapterIsTranslatedWithWhatTheOnesBeforeItSettled(t *testing.T) {
 		"Story so far:\nФеликс (он) куда-то шёл.",
 		"EN: Part 1\nRU: ру Part 1",
 		"text just before these paragraphs",
-		"EN: He walked 1. Read on site.com\nRU: ру Он шёл 1. Read on site.com",
+		"EN: He walked 1.\nRU: ру Он шёл 1.",
 	} {
 		if !strings.Contains(second, want) {
 			t.Errorf("chapter 2 is not shown %q:\n%s", want, second)
