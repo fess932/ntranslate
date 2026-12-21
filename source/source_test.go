@@ -463,3 +463,19 @@ func TestShownNameDropsTheNumberTheModelMadeOfAChineseHeading(t *testing.T) {
 		}
 	}
 }
+
+func TestAStoredTranslationLosesTheSiteAddresses(t *testing.T) {
+	raw, _ := json.Marshal(record{ID: "1", Index: 1, Paragraphs: []string{
+		"Она была мертва.\nАдрес чтения полной версии: www♀fbdtk♀cc",
+		"Если вы хотите прочитать полную версию, пожалуйста, откройте сайт: www.yynyc.com",
+		"Конец.",
+	}})
+	ch, err := (&Translated{}).DecodeChapter(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := ch.Content.PlainText()
+	if strings.Contains(got, "www") || strings.Contains(got, "сайт") || !strings.Contains(got, "мертва") || !strings.Contains(got, "Конец") {
+		t.Fatalf("got %q", got)
+	}
+}

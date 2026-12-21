@@ -179,6 +179,9 @@ func (t *Translated) DecodeChapter(raw []byte) (*novel.Chapter, error) {
 	}
 	var b strings.Builder
 	for _, p := range rec.Paragraphs {
+		if p = markup.DropSiteAds(p); p == "" {
+			continue
+		}
 		b.WriteString("<p>")
 		b.WriteString(html.EscapeString(p))
 		b.WriteString("</p>\n")
@@ -547,7 +550,7 @@ func (t *Translated) pairs(bookID, editionID string, ci novel.ChapterInfo, rec r
 // paragraph, and what goes to the translator: the chapter name, if any, then
 // that text.
 func chapterInput(ch *novel.Chapter, ci novel.ChapterInfo) (paragraphs, input []string) {
-	paragraphs = splitParagraphs(ch.Content.PlainText())
+	paragraphs = splitParagraphs(markup.DropSiteAds(ch.Content.PlainText()))
 	if len(paragraphs) > 0 && sameText(paragraphs[0], ci.Name, ci.Title()) {
 		paragraphs = paragraphs[1:]
 	}
