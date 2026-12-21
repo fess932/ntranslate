@@ -448,3 +448,18 @@ func TestTheOwnersEditWins(t *testing.T) {
 		t.Fatalf("book %+v", b)
 	}
 }
+
+func TestShownNameDropsTheNumberTheModelMadeOfAChineseHeading(t *testing.T) {
+	for _, c := range []struct{ orig, name, want string }{
+		{"第二章 幻想", "Глава 2. Фантазия", "Фантазия"},
+		{"第三十五章 返回地表", "Глава тридцать пять. Возвращение на поверхность", "Возвращение на поверхность"},
+		{"第二百九十章 费米科技", "Глава двести девяностая: Ферми-технологии", "Ферми-технологии"},
+		{"第七章", "Глава 7", ""},
+		{"完本感言", "Заключительное слово автора", "Заключительное слово автора"},
+		{"B2: C20: Elf Prince", "B2: C20: Эльфийский принц", "B2: C20: Эльфийский принц"},
+	} {
+		if got := (record{OriginalName: c.orig, Name: c.name}).shownName(); got != c.want {
+			t.Errorf("%q: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}

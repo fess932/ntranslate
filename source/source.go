@@ -152,7 +152,7 @@ func (t *Translated) Chapters(ctx context.Context, bookID, editionID string) ([]
 			continue
 		}
 		started = true
-		all[i].Name = rec.Name
+		all[i].Name = rec.shownName()
 		end = i + 1
 	}
 	return all[:end], nil
@@ -184,7 +184,7 @@ func (t *Translated) DecodeChapter(raw []byte) (*novel.Chapter, error) {
 		b.WriteString("</p>\n")
 	}
 	return &novel.Chapter{
-		Info:    novel.ChapterInfo{ID: rec.ID, Index: rec.Index, Volume: rec.Volume, Number: rec.Number, Name: rec.Name},
+		Info:    novel.ChapterInfo{ID: rec.ID, Index: rec.Index, Volume: rec.Volume, Number: rec.Number, Name: rec.shownName()},
 		Content: markup.HTML(b.String()),
 		Raw:     raw,
 	}, nil
@@ -901,4 +901,26 @@ func writeFile(path string, raw []byte) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+var (
+	zhChapterNumber = regexp.MustCompile(`^\s*第[0-9０-９零〇一二两三四五六七八九十百千万]+[章回节]\s*`)
+	ruChapterNumber = regexp.MustCompile(`^\s*Глава\s[^.:]*?(?:[.:]\s*|$)`)
+)
+
+// shownName is the chapter's name without the «Глава N» the model makes of
+// 第N章: the book adds its own number, and the model writes it in words as
+// often as in digits.
+func (r record) shownName() string {
+	zh := zhChapterNumber.FindString(r.OriginalName)
+	if zh == "" {
+		return r.Name
+	}
+	if strings.TrimSpace(r.OriginalName[len(zh):]) == "" {
+		return ""
+	}
+	if ru := ruChapterNumber.FindString(r.Name); ru != "" && len(ru) < len(r.Name) {
+		return r.Name[len(ru):]
+	}
+	return r.Name
 }
