@@ -1,7 +1,51 @@
 # ntranslate
 
-Translates web novels from English or Chinese into Russian with a local model,
-chapter by chapter, keeping names and terms the same across thousands of
+Translates web novels and Ren'Py games from English into Russian with a local
+model, keeping names and terms the same from beginning to end.
+
+## Games
+
+```sh
+ntranslate "C:\Games\SomeGame-1.0-pc"
+```
+
+Or start it with a double click and drop the game's folder into the window.
+It starts the model in LM Studio, translates, checks the result and puts it
+into the game as an ordinary Ren'Py translation, `game/tl/russian`; the scripts
+of the game are not touched. Delete that folder to have the game in English
+again. A game that has Russian already is left alone unless given `-force`.
+
+How it works:
+
+- The game's own engine lists the text (`renpy/helper.rpy` is put into the game
+  for the seconds this takes), so archives and compiled scripts just work.
+- Another version of the game nearby that is in Russian is found by itself (or
+  named with `-from`). Its lines are matched by the statements around them and
+  reused, so an update costs only its new lines.
+- Dialogue goes in batches of 20 lines (`-batch`) with who says each, the lines
+  around, the cast with genders, the glossary, and the most similar lines
+  translated before.
+- Each answer repeats the first words of the line it translates. If they are of
+  another line, the batch has slid and the answer is thrown away.
+- Every line is checked: `[variables]`, `{tags}` and line breaks intact, no
+  English or Chinese left, no loops, refusals or remarks, names as in the
+  glossary, the speaker's own gender, numbers, length. What fails is asked for
+  again in small parts, with the reason; a line that still would break the
+  game stays in English.
+- At the end the engine loads the translated game and checks every line and
+  tag. If it refuses, the game is put back as it was.
+
+`ntranslate` in the game's folder keeps the work: `memory.json` (every line; a
+stopped run goes on from here), `cast.json` and `glossary.json` (to correct by
+hand; then delete the lines concerned from `memory.json` and run again), and
+`report.json` (what stayed in English and what looks doubtful).
+
+`-limit 200` tries a model on some lines, `-model` chooses another one, `-font`
+gives a font to use where the game's have no Russian letters.
+
+## Novels
+
+Novels are translated from English or Chinese, chapter by chapter, keeping names and terms the same across thousands of
 chapters. The language is told from the text: a chapter written mostly in
 Chinese characters gets prompts for Chinese (names in the Palladius system,
 cultivation terms by meaning), its new names are found by the model since

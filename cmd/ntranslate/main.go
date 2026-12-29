@@ -1,7 +1,8 @@
-// Command ntranslate downloads chapters with novelkit and translates them with
+// Command ntranslate translates web novels and Ren'Py games into Russian with
 // a local model.
 //
 //	ntranslate -from 1 -to 1 https://freewebnovel.com/novel/<book>
+//	ntranslate C:\Games\SomeGame-1.0-pc
 package main
 
 import (
@@ -25,8 +26,26 @@ import (
 )
 
 func main() {
-	if err := run(); err != nil {
+	args := os.Args[1:]
+	clicked := len(args) == 0
+	if clicked {
+		args = []string{askForGame()}
+	}
+	var err error
+	if isGame(args[0]) {
+		err = runGame(args)
+	} else if clicked {
+		err = fmt.Errorf("no such folder: %s", args[0])
+	} else {
+		err = run()
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "ntranslate:", err)
+	}
+	if clicked || (len(args) == 1 && isGame(args[0])) {
+		waitForEnter()
+	}
+	if err != nil {
 		os.Exit(1)
 	}
 }
