@@ -60,6 +60,12 @@ func TestInspect(t *testing.T) {
 	}
 }
 
+func TestTidyKeepsTheEdges(t *testing.T) {
+	if got := tidy("\n{b}Copied.{/b} ", "{b}Скопировано.{/b}"); got != "\n{b}Скопировано.{/b} " {
+		t.Errorf("%q", got)
+	}
+}
+
 func TestWrongGender(t *testing.T) {
 	for _, c := range []struct {
 		ru, gender string
@@ -235,6 +241,24 @@ func TestRealGame(t *testing.T) {
 	}
 	if len(g.Files) == 0 || len(g.Strings) == 0 {
 		t.Fatal("nothing extracted")
+	}
+	buttons, names := 0, 0
+	for _, s := range g.Strings {
+		if s.Kind == "ui" && !s.Common {
+			buttons++
+		}
+		if s.Kind == "ui" && strings.Contains(s.File, ".rpy") && regexp.MustCompile(`\.(png|jpg|webp|ogg|wav|mp3)$`).MatchString(s.Text) {
+			t.Errorf("a file name taken for text: %q", s.Text)
+		}
+		if s.Kind == "name" {
+			names++
+		}
+	}
+	if buttons < 10 {
+		t.Errorf("only %d texts found in the game's screens", buttons)
+	}
+	if names == 0 {
+		t.Error("no characters found")
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, "game", helperName+"*")); len(left) > 0 {
 		t.Errorf("left behind: %v", left)

@@ -160,12 +160,21 @@ func Translate(ctx context.Context, dir string, o Options) (*Report, error) {
 	if o.Limit > 0 {
 		t.todo = min(t.todo, o.Limit)
 	}
+	// Labels are written With Capitals, which says nothing about names.
+	var spoken []string
+	for _, us := range scenes {
+		for _, u := range us {
+			if u.ru == "" {
+				spoken = append(spoken, u.en)
+			}
+		}
+	}
 	if len(missing) > 0 {
 		t.logf("Characters and names…")
 		if err := t.fillCast(ctx, names); err != nil {
 			return nil, err
 		}
-		if err := t.fillGlossary(ctx, missing); err != nil {
+		if err := t.fillGlossary(ctx, spoken); err != nil {
 			return nil, err
 		}
 		t.logf("Translating…")

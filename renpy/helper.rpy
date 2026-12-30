@@ -3,9 +3,32 @@ init 1999 python hide:
 
     import io, json, os, re, ast as pyast
 
+    # In a script "list" is Ren'Py's own class, and plain lists are not of it.
+    try:
+        import builtins
+    except ImportError:
+        import __builtin__ as builtins
+
     MARK = u"@@NT@@"
     LITERAL = r'''(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')'''
     MARKED = re.compile(r'''(?<![\w.])(?:__?|renpy\.notify|Notify|renpy\.input|Confirm)\(\s*(''' + LITERAL + r''')''', re.S)
+
+    ANY = re.compile(LITERAL, re.S)
+    NOT_TEXT = re.compile(r"""^[\s\W\d_]*$|^#|[\\/]\w|\w\.\w|\w_\w|==|^\w+\(|^[a-z][\w-]*$|%[Y-Zdmb]""")
+
+    FILE = re.compile(r"\.(?:png|jpe?g|webp|avif|gif|svg|webm|mp4|mkv|avi|ogv|ogg|opus|mp3|wav|flac|ttf|otf|rpyc?|json|txt)\W*$|^\w+/", re.I)
+
+    def reads_as_text(s):
+        # Whether a string kept in a variable is meant to be read: a phrase,
+        # or a word with a capital letter. Asking for too much does no harm,
+        # translations apply only to what is shown.
+        bare = re.sub(r"\{[^{}]*\}|\[[^\[\]]*\]", " ", s).strip()
+        ws = re.findall(r"[A-Za-z']{2,}", bare)
+        if FILE.search(bare) or NOT_TEXT.search(bare) and (len(ws) < 5 or "==" in bare):
+            return False
+        if len(ws) > 1:
+            return any(w[0].isupper() for w in ws) or bare[-1:] in u".!?:…" or len(ws) > 3
+        return bool(re.match(r"^[A-Z][a-z]{2,}[.!?:]*$", bare))
 
     def dump(name, data):
         with io.open(os.path.join(os.environ["NTRANSLATE_OUT"], name), "w", encoding="utf-8") as f:
@@ -37,14 +60,23 @@ init 1999 python hide:
             if not s or s in seen:
                 return
             fn, common = where(node.filename)
-            if fn.startswith("tl/") or (common and ("_developer" in fn or "_errorhandling" in fn or "00gltest" in fn or "00console" in fn)):
+            if fn.startswith("tl/") or (common and ("_developer" in fn or "_errorhandling" in fn or "00gltest" in fn or "00console" in fn
+                    or "00touchkeyboard" in fn or "00performance" in fn or "00director" in fn)):
                 return
+            if kind == "ui" and len(re.findall(r"[^\W_]", re.sub(r"\{[^{}]*\}|\[[^\[\]]*\]", "", s))) < 2:
+                return  # a key or a page mark, not a word
             seen.add(s)
             strings.append(dict(kind=kind, text=s, file=fn, line=node.linenumber, common=common))
 
         def marked(src, node):
             for m in MARKED.finditer(src):
                 add("ui", literal(m.group(1)), node)
+            if where(node.filename)[1]:
+                return
+            for m in ANY.finditer(re.sub(r"(?m)^\s*#.*$", "", src)):
+                v = literal(m.group(0))
+                if v and reads_as_text(v):
+                    add("ui", v, node)
 
         def screen(o, node, done):
             if id(o) in done:
@@ -52,7 +84,7 @@ init 1999 python hide:
             done.add(id(o))
             if isinstance(o, (type(u""), str)):
                 marked(o, node)
-            elif isinstance(o, (list, tuple)):
+            elif isinstance(o, (builtins.list, builtins.tuple)):
                 for i in o:
                     screen(i, node, done)
             elif isinstance(o, SLNode):
@@ -98,6 +130,13 @@ init 1999 python hide:
             for label, t in l:
                 dialogue[id(t)] = t
 
+        # Before the scripts, where the same names are plain strings.
+        for k, v in list(renpy.store.__dict__.items()):
+            if isinstance(v, renpy.character.ADVCharacter) and isinstance(v.name, (type(u""), str)):
+                if v.name and v.name not in seen:
+                    seen.add(v.name)
+                    strings.append(dict(kind="name", text=v.name, var=k, file="", line=0, common=False))
+
         inside = set()
         stmts = script.all_stmts or []
         for n in stmts:
@@ -110,6 +149,8 @@ init 1999 python hide:
                     add("choice", item[0], n)
             if isinstance(getattr(n, "code", None), renpy.ast.PyCode):
                 marked(n.code.source, n)
+            if t in ("Show", "Scene") and n.imspec and n.imspec[0] and n.imspec[0][0] == "text":
+                add("ui", literal(" ".join(n.imspec[0][1:])), n)
             if t == "Screen":
                 screen(n.screen, n, set())
             if common:
@@ -140,11 +181,14 @@ init 1999 python hide:
                 a = a[0] if a else (getattr(n, "name", "") if t == "Label" else getattr(n, "line", getattr(n, "target", getattr(n, "label", ""))))
                 out.append(dict(anchor=u"%s %s" % (t, a if isinstance(a, (tuple, str, type(u""))) else ""), line=n.linenumber))
 
-        for k, v in list(renpy.store.__dict__.items()):
-            if isinstance(v, renpy.character.ADVCharacter) and isinstance(v.name, (type(u""), str)):
-                if v.name and v.name not in seen:
-                    seen.add(v.name)
-                    strings.append(dict(kind="name", text=v.name, var=k, file="", line=0, common=False))
+        # Text the game puts together as it starts, such as gui.about.
+        for space, d in list(renpy.python.store_dicts.items()):
+            if space.startswith("store._") or space == "store.build":
+                continue
+            for k, v in list(d.items()):
+                if not k.startswith("_") and isinstance(v, (type(u""), str)) and v not in seen and reads_as_text(v):
+                    seen.add(v)
+                    strings.append(dict(kind="ui", text=v, file=space.replace("store.", "") + "." + k, line=0, common=False))
 
         for s in strings:
             for lang in russian:

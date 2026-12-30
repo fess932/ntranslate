@@ -52,10 +52,10 @@ func tidy(src, out string) string {
 		b.WriteRune(r)
 	}
 	s := b.String()
-	if lead := src[:len(src)-len(strings.TrimLeft(src, " "))]; lead != "" {
+	if lead := src[:len(src)-len(strings.TrimLeft(src, " \n"))]; lead != "" {
 		s = lead + s
 	}
-	if trail := src[len(strings.TrimRight(src, " ")):]; trail != "" && strings.TrimSpace(src) != "" {
+	if trail := src[len(strings.TrimRight(src, " \n")):]; trail != "" && strings.TrimSpace(src) != "" {
 		s += trail
 	}
 	return s
