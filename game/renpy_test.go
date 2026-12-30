@@ -42,6 +42,8 @@ func TestInspect(t *testing.T) {
 		{"english left", "It fits our arrangement.", "Это подходит нашему arrangement.", false, true},
 		{"glossary", "Kat smiles.", "Катя улыбается.", false, true},
 		{"her own gender", "I did it.", "Я сделал это.", false, true},
+		{"both genders", "I am glad.", "Рад(а).", false, true},
+		{"both genders with a slash", "I did it.", "Это сделал/а я.", false, true},
 		{"cut off", "She winks and leaves.", "Она подмигивает", false, true},
 		{"numbers", "Room 214.", "Комната 241.", false, true},
 		{"moans may repeat", "ah ah ah ah ah ah", "ах ах ах ах ах ах", false, false},
@@ -262,5 +264,37 @@ func TestRealGame(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, "game", helperName+"*")); len(left) > 0 {
 		t.Errorf("left behind: %v", left)
+	}
+}
+
+func TestUnnamed(t *testing.T) {
+	j := &job{cast: Cast{"t": {EN: "[tName]", RU: "[tName]"}, "a": {EN: "Aoi", RU: "Аой"}}}
+	for _, c := range []struct{ who, en, ru, want string }{
+		{"t", "Why?", "[tName] Почему?", "Почему?"},
+		{"t", "Why?", "[tName]: Почему?", "Почему?"},
+		{"t", "I am [tName].", "[tName] — это я.", "[tName] — это я."},
+		{"a", "Why?", "Аой: Почему?", "Почему?"},
+	} {
+		if got := j.unnamed(&unit{who: c.who, en: c.en}, c.ru); got != c.want {
+			t.Errorf("%q: got %q, want %q", c.ru, got, c.want)
+		}
+	}
+}
+
+func TestLinkIsNotText(t *testing.T) {
+	if sayable("https://example.com/my-game") || sayable(`C:\Games\My Game`) || !sayable("See https://example.com now") {
+		t.Error("a bare link or path has nothing to translate")
+	}
+}
+
+func TestNamesComeFromTheCast(t *testing.T) {
+	c := Cast{
+		"b": {EN: "Blair", RU: "Блейр"},
+		"x": {EN: "Guard", RU: "Охранник"}, "y": {EN: "Guard", RU: "Охранница"},
+	}
+	ui := []unit{{who: "#name", en: "Blair"}, {who: "#ui", en: "Blair"}, {who: "#name", en: "Guard"}, {who: "#name", en: "Piper"}}
+	c.name(ui)
+	if ui[0].ru != "Блейр" || ui[1].ru != "" || ui[2].ru != "" || ui[3].ru != "" {
+		t.Errorf("got %+v", ui)
 	}
 }

@@ -22,8 +22,13 @@ func tokens(s string) []string { return token.FindAllString(s, -1) }
 // plain is the text without anything the engine reads.
 func plain(s string) string { return token.ReplaceAllString(s, " ") }
 
+var link = regexp.MustCompile(`^\s*(?:(?:https?://|www\.)\S+|[A-Za-z]:\\[^\n]*)\s*$`)
+
 // sayable tells whether there is anything to translate in s.
 func sayable(s string) bool {
+	if link.MatchString(s) {
+		return false
+	}
 	for _, r := range plain(s) {
 		if unicode.IsLetter(r) {
 			return true
@@ -111,6 +116,9 @@ func inspect(en, ru string, terms []glossary.Entry, c Person) []fault {
 	}
 	if a, b := numbers(pe), numbers(pr); a != b && a != "" {
 		soft("numbers differ: %s", a)
+	}
+	if m := bothGenders.FindString(pr); m != "" {
+		soft("%q gives both genders: choose one", m)
 	}
 	if g := wrongGender(pr, c.Gender); g != "" {
 		soft("%s is %s, but the line says %q about themselves", c.EN, c.Gender, g)
@@ -220,6 +228,9 @@ func numbers(s string) string {
 }
 
 var aboutSelf = regexp.MustCompile(`(?i)(?:^|[^\p{L}])я\s+(?:(?:не|уже|бы|так|просто|всегда|никогда|тоже|только|даже|ещё|и|же|вообще|наконец|немного|слишком|чуть|сам|сама|правда|действительно|очень)\s+){0,3}(\p{L}{2,}?)(л|лся|ла|лась)(?:[^\p{L}]|$)`)
+
+// bothGenders is a way out for a translator who does not know who speaks.
+var bothGenders = regexp.MustCompile(`\p{L}{2,}(?:\(-?(?:а|ла|ась|лась|на|ая|я|ка|ица|ей|ой)\)|/-?(?:а|ла|ась|лась|на|ая|ка))(?:[^\p{L}]|$)`)
 
 // wrongGender finds "я сделал" said by a woman, or "я сделала" by a man.
 func wrongGender(ru, gender string) string {

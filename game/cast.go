@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -28,7 +29,8 @@ type Person struct {
 	Locked bool `json:"locked,omitempty"`
 }
 
-// Cast is the speakers by the variable the script knows them by.
+// Cast is the speakers by the variable the script knows them by. The entry
+// with an empty key is the narrator, for games told by one of the characters.
 type Cast map[string]Person
 
 func loadCast(path string) (Cast, error) {
@@ -38,6 +40,38 @@ func loadCast(path string) (Cast, error) {
 		return c, nil
 	}
 	return c, err
+}
+
+// teller is who says a line. A story told by several characters in turn has an
+// entry with a pattern for the files each of them tells, such as "@02_*".
+func (c Cast) teller(u unit) string {
+	if u.who != "" {
+		return u.who
+	}
+	file, _, _ := strings.Cut(u.where, ":")
+	for id := range c {
+		if ok, _ := path.Match(strings.TrimPrefix(id, "@"), file); ok && strings.HasPrefix(id, "@") {
+			return id
+		}
+	}
+	return ""
+}
+
+// name gives the names shown over the lines as the cast has them: asked for a
+// bare name, the model may answer with a line that its owner could say.
+func (c Cast) name(ui []unit) {
+	ru := map[string]string{}
+	for _, p := range c {
+		if old, ok := ru[p.EN]; ok && old != p.RU {
+			p.RU = ""
+		}
+		ru[p.EN] = p.RU
+	}
+	for i := range ui {
+		if ui[i].who == "#name" && ru[ui[i].en] != "" {
+			ui[i].ru = ru[ui[i].en]
+		}
+	}
 }
 
 type castEntry struct {
@@ -54,7 +88,7 @@ func (t *job) fillCast(ctx context.Context, known map[string]string) error {
 	for _, f := range t.game.Files {
 		for _, it := range f.Items {
 			for _, l := range spokenOf(it) {
-				if l.who == "" || l.who == "extend" {
+				if l.who == "" || l.who == "extend" || l.who[0] == '#' {
 					continue
 				}
 				name[l.who] = l.name
@@ -128,8 +162,8 @@ func (t *job) fillGlossary(ctx context.Context, lines []string) error {
 	for _, e := range t.glossary.Entries {
 		have[strings.ToLower(e.Source)] = true
 	}
-	for _, p := range t.cast {
-		if !strings.ContainsAny(p.EN, "[?") && sayable(p.RU) && !have[strings.ToLower(p.EN)] {
+	for id, p := range t.cast {
+		if id != "" && id[0] != '@' && !strings.ContainsAny(p.EN, "[?") && sayable(p.RU) && !have[strings.ToLower(p.EN)] {
 			have[strings.ToLower(p.EN)] = true
 			t.glossary.Entries = append(t.glossary.Entries, glossary.Entry{Source: p.EN, Target: p.RU, Kind: "person"})
 		}

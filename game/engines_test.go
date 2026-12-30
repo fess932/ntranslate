@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"golang.org/x/image/font"
 )
 
 func textsOf(d *doc) (out []string) {
@@ -24,6 +26,16 @@ const script = "import x from './some file.js'; // It's \"fine\"\n" +
 	"]}};\n" +
 	"if (name === 'Some Name') throw new Error(`Bad name ${name}`);\n" +
 	"el.innerHTML = `<button class=\"Big Red\" title=\"Close it.\"><b>Go home now.</b></button>`;\n"
+
+func TestWithPartsKeys(t *testing.T) {
+	d, err := readJS("story.js", "withParts('CONDITIONS', BASE); withParts('DIALOGS', { text: 'Good morning.' });", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := textsOf(d); len(got) != 1 || !strings.HasSuffix(got[0], "|Good morning.") {
+		t.Fatalf("unexpected translatable strings: %q", got)
+	}
+}
 
 func TestReadJS(t *testing.T) {
 	d, err := readJS("a.js", script, nil)
@@ -141,5 +153,57 @@ func TestReadsAsText(t *testing.T) {
 		if readsAsText(s) != want {
 			t.Errorf("%q: %v", s, !want)
 		}
+	}
+}
+
+const kag = "; a comment\r\n*start|Day one\r\n[cn name=\"Risa\" voice=\"r_01\"]\r\n「Good morning。[r]Did you sleep？」\r\n[en]\r\n*save|\r\n" +
+	"[cn name=\"Narration\"]\r\n　She smiled。\r\n[en]\r\n[select link=\"0\" text=\"Go home。\" target=\"*home\"]\r\n[iscript]\r\nvar a = 1;\r\n[endscript]\r\n"
+
+func TestReadKAG(t *testing.T) {
+	g := &kiriGame{names: map[string]bool{}}
+	d := g.readKAG("a.ks", kag)
+	if got, want := strings.Join(textsOf(d), "\n"), "Risa|Good morning. Did you sleep?\n|She smiled.\n#choice|Go home."; got != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+	body := d.translated(func(i int, _ string) string {
+		return []string{"*зевает* Доброе утро.", "Она улыбнулась.", "Домой."}[i]
+	})
+	for _, want := range []string{"[ch text=\"*\"]зевает* Доброе утро.\r\n[en]", "\r\nОна улыбнулась.\r\n[en]", `text="Домой." target="*home"`, "*save|", "var a = 1;"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("no %q in\n%s", want, body)
+		}
+	}
+	if d.translated(func(int, string) string { return "" }) != kag {
+		t.Error("a script without a translation must stay as it was")
+	}
+}
+
+func TestWrapFits(t *testing.T) {
+	l := &layout{width: 500, height: 102, size: 27, spacing: 7, faces: map[int]font.Face{}}
+	long := strings.Repeat("слово ", 40)
+	out := l.wrap(long)
+	if !strings.HasPrefix(out, "[font size=") {
+		t.Errorf("a long line must get smaller letters: %s", out)
+	}
+	if strings.ReplaceAll(kagTag.ReplaceAllString(strings.ReplaceAll(out, "[r]", " "), ""), "  ", " ") != strings.TrimSpace(long) {
+		t.Errorf("words are lost: %s", out)
+	}
+}
+
+func TestXp3(t *testing.T) {
+	files := map[string][]byte{"a.ks": toUTF16("привет"), "b.tjs": []byte("x")}
+	raw := writeXp3(files, []string{"a.ks", "b.tjs"})
+	es, err := listXp3(bytes.NewReader(raw))
+	if err != nil || len(es) != 2 {
+		t.Fatal(es, err)
+	}
+	for _, e := range es {
+		b, err := readXp3(bytes.NewReader(raw), e)
+		if err != nil || !bytes.Equal(b, files[e.name]) {
+			t.Errorf("%s: %q, %v", e.name, b, err)
+		}
+	}
+	if s, err := kiriText([]byte{0xFE, 0xFE, 1, 0xFF, 0xFE, 0x92, 0x00}); err != nil || s != "a" {
+		t.Errorf("scrambled text: %q, %v", s, err)
 	}
 }

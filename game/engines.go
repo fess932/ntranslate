@@ -24,7 +24,7 @@ type engine interface {
 }
 
 // ErrNotGame means there is no game of a known kind at a path.
-var ErrNotGame = errors.New("no Ren'Py, Godot or JavaScript game here")
+var ErrNotGame = errors.New("no Ren'Py, Godot, KiriKiri or JavaScript game here")
 
 func open(path string) (engine, error) {
 	path, err := filepath.Abs(path)
@@ -45,6 +45,9 @@ func open(path string) (engine, error) {
 		if _, err := os.Stat(filepath.Join(path, "renpy")); err == nil {
 			return renpyGame(path), nil
 		}
+	}
+	if k := openKiri(path); k != nil {
+		return k, nil
 	}
 	if w := openWeb(path); w != nil {
 		return w, nil

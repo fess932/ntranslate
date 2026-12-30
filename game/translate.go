@@ -144,6 +144,11 @@ func Translate(ctx context.Context, dir string, o Options) (*Report, error) {
 	for _, r := range t.game.Known {
 		t.memory.Add(r)
 	}
+	for _, us := range scenes {
+		for i := range us {
+			us[i].who = t.cast.teller(us[i])
+		}
+	}
 	names := map[string]string{}
 	for _, from := range o.From {
 		if err := t.learn(ctx, from, names); err != nil {
@@ -151,11 +156,14 @@ func Translate(ctx context.Context, dir string, o Options) (*Report, error) {
 		}
 	}
 
+	t.cast.name(ui)
 	var missing []string
 	for _, us := range append(scenes, ui) {
 		for i := range us {
 			t.report.Lines++
-			t.recall(&us[i])
+			if us[i].ru == "" {
+				t.recall(&us[i])
+			}
 			if us[i].ru == "" {
 				missing = append(missing, us[i].en)
 			}
@@ -181,6 +189,7 @@ func Translate(ctx context.Context, dir string, o Options) (*Report, error) {
 		if err := t.fillCast(ctx, names); err != nil {
 			return nil, err
 		}
+		t.cast.name(ui)
 		if err := t.fillGlossary(ctx, spoken); err != nil {
 			return nil, err
 		}
@@ -732,6 +741,10 @@ func (t *job) unnamed(u *unit, ru string) string {
 		if _, rest, ok := strings.Cut(ru, ") "); ok {
 			ru = rest
 		}
+	}
+	// A speaker named by a variable is put there as the variable itself.
+	if name := t.cast[u.who].EN; strings.HasPrefix(name, "[") && !strings.Contains(u.en, name) {
+		ru = strings.TrimLeft(strings.TrimPrefix(ru, name), ": ")
 	}
 	i := strings.Index(ru, ": ")
 	if i < 0 || strings.Contains(u.en, ":") {

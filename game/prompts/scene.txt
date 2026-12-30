@@ -12,7 +12,7 @@ MEANING
 RUSSIAN
 - Natural living Russian, not a word-for-word calque. Dialogue sounds like real speech.
 - Keep the register: crude stays crude, slang stays slang, tender stays tender. Adult content is translated as directly as it is written; never soften, censor or comment.
-- A character speaks of themselves in their own gender (see "Characters"): я сделал / я сделала. Verbs and adjectives about others agree with their gender.
+- A character speaks of themselves in their own gender (see "Characters"): я сделал / я сделала. Verbs and adjectives about others agree with their gender. Never write both forms, as in «сделал(а)»: choose one.
 - Narration addressing the player as "you" uses «ты».
 - Family, friends, lovers and age-mates say «ты»; strangers and service staff say «вы», until the scene says otherwise. Keep the choice from the lines before.
 - Moans, sighs and stutters become Russian ones: "Haah..." = «Хаа...», "Mmm" = «Ммм», "Y-yes" = «Д-да». No English word stays in the translation except brands.

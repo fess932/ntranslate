@@ -429,6 +429,10 @@ func readJS(name, src string, names map[string]string) (*doc, error) {
 			}
 			if len(stack) > 0 {
 				f := stack[len(stack)-1]
+				// withParts looks up story modules by their original export name.
+				if f.sign == "(" && f.call == "withParts" && f.items == 0 {
+					skip = true
+				}
 				skip = skip || f.sign == "(" && inward.MatchString(f.call) || f.sign == "[" && f.call != "" && f.call != "return" && f.key == ""
 			}
 			for _, f := range stack {

@@ -28,7 +28,7 @@ init 1999 python hide:
             return False
         if len(ws) > 1:
             return any(w[0].isupper() for w in ws) or bare[-1:] in u".!?:…" or len(ws) > 3
-        return bool(re.match(r"^[A-Z][a-z]{2,}[.!?:]*$", bare))
+        return bool(re.match(r"^[A-Z][a-z]{2,}[.!?:…]*$", bare))
 
     def dump(name, data):
         with io.open(os.path.join(os.environ["NTRANSLATE_OUT"], name), "w", encoding="utf-8") as f:
@@ -151,6 +151,8 @@ init 1999 python hide:
                 marked(n.code.source, n)
             if t in ("Show", "Scene") and n.imspec and n.imspec[0] and n.imspec[0][0] == "text":
                 add("ui", literal(" ".join(n.imspec[0][1:])), n)
+            if t == "UserStatement" and re.match(r"(?:call|show) screen\b", getattr(n, "line", None) or ""):
+                marked(n.line, n)
             if t == "Screen":
                 screen(n.screen, n, set())
             if common:

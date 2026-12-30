@@ -1,6 +1,6 @@
 # ntranslate
 
-Translates web novels and games (Ren'Py, Godot 4, JavaScript) from English into Russian with a local
+Translates web novels and games (Ren'Py, KiriKiri, Godot 4, JavaScript) from English into Russian with a local
 model, keeping names and terms the same from beginning to end.
 
 ## Games
@@ -43,8 +43,16 @@ hand; then delete the lines concerned from `memory.json` and run again), and
 `-limit 200` tries a model on some lines, `-model` chooses another one, `-font`
 gives a font to use where the game's have no Russian letters.
 
+In `cast.json` the entry with an empty key is the narrator: give it a gender if
+the story is told by one of the characters. An entry such as `"@02_*"` is the
+narrator of the script files with such names.
+
 ### Other engines
 
+- KiriKiri 2 and Z: the translation is put next to the game as one more
+  `patch*.xp3`; delete that file to undo. Games in Japanese only and encrypted
+  archives are refused. The engine may not start from a folder with Japanese
+  letters in its path.
 - Godot 4 (give the `.exe` or `.pck`): the text comes from the data files, scripts
   and scenes in the archive. The game is not changed: `override.cfg` next to it
   loads a script with the translation; delete that file to undo. Encrypted games
