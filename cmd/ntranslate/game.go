@@ -3,15 +3,17 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/fess932/ntranslate/game"
 	"github.com/fess932/ntranslate/llm"
-	"github.com/fess932/ntranslate/renpy"
 )
 
 // gameModel is the model games are translated with: one that does not refuse
@@ -25,12 +27,12 @@ func (l *list) Set(s string) error { *l = append(*l, s); return nil }
 
 func isGame(path string) bool {
 	st, err := os.Stat(path)
-	return err == nil && st.IsDir()
+	return err == nil && (st.IsDir() || strings.EqualFold(filepath.Ext(path), ".exe") || strings.EqualFold(filepath.Ext(path), ".pck"))
 }
 
 // askForGame is for a program started with a double click.
 func askForGame() string {
-	fmt.Print("Папка с игрой на Ren'Py (можно перетащить сюда): ")
+	fmt.Print("Папка с игрой или её exe (можно перетащить сюда): ")
 	s, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 	return strings.Trim(strings.TrimSpace(s), `"'`)
 }
@@ -64,15 +66,40 @@ func runGame(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
-	if !*alone && len(from) == 0 {
-		from = renpy.Related(dir)
+	found := game.Find(dir)
+	if len(found) == 0 {
+		return fmt.Errorf("%w: %s", game.ErrNotGame, dir)
 	}
 	client := llm.NewClient(*api, *model)
-	rep, err := renpy.Translate(ctx, dir, renpy.Options{
-		Model: &lazy{Client: client, workers: *workers}, From: from, Force: *force, Limit: *limit, Workers: *workers,
-		BatchLines: *lines, Attempts: 3, Font: *font,
-		Log: func(format string, a ...any) { fmt.Printf(format+"\n", a...) },
-	})
+	var failed []error
+	for _, g := range found {
+		if len(found) > 1 {
+			fmt.Printf("\n== %s\n", filepath.Base(g))
+		}
+		theirs := from
+		if !*alone && len(theirs) == 0 {
+			theirs = game.Related(g)
+		}
+		if err := translateGame(ctx, g, game.Options{
+			Model: &lazy{Client: client, workers: *workers}, From: theirs, Force: *force, Limit: *limit, Workers: *workers,
+			BatchLines: *lines, Attempts: 3, Font: *font,
+			Log: func(format string, a ...any) { fmt.Printf(format+"\n", a...) },
+		}); err != nil {
+			if len(found) == 1 || ctx.Err() != nil {
+				return err
+			}
+			fmt.Println("Skipped:", err)
+			failed = append(failed, fmt.Errorf("%s: %w", filepath.Base(g), err))
+		}
+	}
+	if len(failed) == len(found) {
+		return errors.Join(failed...)
+	}
+	return nil
+}
+
+func translateGame(ctx context.Context, dir string, o game.Options) error {
+	rep, err := game.Translate(ctx, dir, o)
 	if err != nil {
 		return err
 	}
@@ -82,9 +109,12 @@ func runGame(args []string) error {
 		fmt.Printf("The game's engine loads it: %d dialogue blocks, %d without a translation, %d strings, %d broken tags.\n",
 			v.Total, v.Missing, v.Strings, len(v.Bad))
 	}
+	for _, n := range rep.Notes {
+		fmt.Println(n)
+	}
 	if len(rep.Fonts) > 0 {
 		fmt.Printf("Fonts without Russian letters, replaced: %s\n", strings.Join(rep.Fonts, ", "))
 	}
-	fmt.Println("Start the game as usual, it is in Russian. Details: ntranslate/report.json in its folder.")
+	fmt.Println("Start the game as usual, it is in Russian. Details: report.json in the folder ntranslate next to it.")
 	return nil
 }

@@ -1,6 +1,6 @@
 # ntranslate
 
-Translates web novels and Ren'Py games from English into Russian with a local
+Translates web novels and games (Ren'Py, Godot 4, JavaScript) from English into Russian with a local
 model, keeping names and terms the same from beginning to end.
 
 ## Games
@@ -42,6 +42,17 @@ hand; then delete the lines concerned from `memory.json` and run again), and
 
 `-limit 200` tries a model on some lines, `-model` chooses another one, `-font`
 gives a font to use where the game's have no Russian letters.
+
+### Other engines
+
+- Godot 4 (give the `.exe` or `.pck`): the text comes from the data files, scripts
+  and scenes in the archive. The game is not changed: `override.cfg` next to it
+  loads a script with the translation; delete that file to undo. Encrypted games
+  are not read. New: the whole path has not been run on a finished game yet.
+- JavaScript, alone or in Electron: strings are replaced in the scripts, the
+  originals are kept in `ntranslate/original`. `ntranslate/variables.json`, such
+  as `{"{anna}": "Anna"}`, writes a name in place of a variable so that it can be
+  declined.
 
 ## Novels
 

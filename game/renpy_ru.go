@@ -1,4 +1,4 @@
-package renpy
+package game
 
 import (
 	_ "embed"

@@ -1,8 +1,8 @@
-// Package renpy translates Ren'Py games: the game's own engine lists the text,
-// a local model translates it scene by scene with similar lines translated
-// before as examples, every line is checked, and the result is written as an
-// ordinary Ren'Py translation next to the untouched original scripts.
-package renpy
+// Package game translates games: the text is read out of the game, a local
+// model translates it scene by scene with similar lines translated before as
+// examples, every line is checked, and the result is put where the game finds
+// it, with the original kept.
+package game
 
 import (
 	"bytes"
@@ -79,6 +79,8 @@ type Game struct {
 	Strings   []String `json:"strings"`
 	Fonts     []Font   `json:"fonts"`
 	Languages []string `json:"languages"`
+	// Known are lines the game itself has in Russian.
+	Known []Record `json:"-"`
 }
 
 // Extract reads the text of the game in dir by running its own engine, so

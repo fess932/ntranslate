@@ -1,4 +1,4 @@
-package renpy
+package game
 
 import (
 	"fmt"
@@ -14,8 +14,8 @@ import (
 )
 
 // token is what the engine reads and a translator must not touch: [name],
-// {i}, {w=0.5}, %(name)s and line breaks; [[ and {{ are escaped brackets.
-var token = regexp.MustCompile(`\[\[|\{\{|\[[^\[\]]*(?:\[[^\[\]]*\][^\[\]]*)*\]|\{[^{}]*\}|%\(\w+\)[sd]|%%|\n`)
+// {i}, {w=0.5}, %(name)s, %d, <b> and line breaks; [[ and {{ are escaped brackets.
+var token = regexp.MustCompile(`\[\[|\{\{|\[[^\[\]]*(?:\[[^\[\]]*\][^\[\]]*)*\]|\{[^{}]*\}|%\(\w+\)[sd]|%[.\d]*[sdf]\b|%%|</?(?:b|i|u|em|strong|small|span|br|a|p|code|kbd|sup|sub)\b[^<>]*>|\n`)
 
 func tokens(s string) []string { return token.FindAllString(s, -1) }
 

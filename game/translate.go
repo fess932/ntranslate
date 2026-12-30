@@ -1,4 +1,4 @@
-package renpy
+package game
 
 import (
 	"context"
@@ -57,7 +57,9 @@ type Report struct {
 	Doubtful []Trouble
 	Fonts    []string
 	Verdict  *Verdict
-	Took     time.Duration
+	// Notes say what else was done to the game.
+	Notes []string
+	Took  time.Duration
 }
 
 // Trouble is a line worth looking at.
@@ -94,11 +96,11 @@ type job struct {
 // ErrHasRussian means the game comes with a Russian translation of its own.
 var ErrHasRussian = errors.New("the game has a Russian translation already")
 
-// Translate translates the game in dir and puts the result into it. What it
-// has done is kept in dir/ntranslate, so a run that was stopped goes on where
+// Translate translates the game at dir and puts the result into it. What it
+// has done is kept in the folder ntranslate next to it, so a run that was stopped goes on where
 // it was, and the next version of the game costs only its new lines.
 func Translate(ctx context.Context, dir string, o Options) (*Report, error) {
-	dir, err := filepath.Abs(dir)
+	e, err := open(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -110,14 +112,14 @@ func Translate(ctx context.Context, dir string, o Options) (*Report, error) {
 	if o.BatchChars <= 0 {
 		o.BatchChars = 2500
 	}
-	t := &job{Options: o, work: filepath.Join(dir, "ntranslate"), start: time.Now(), saved: time.Now()}
+	t := &job{Options: o, work: e.work(), start: time.Now(), saved: time.Now()}
 	t.logf("Reading the game…")
-	if t.game, err = Extract(ctx, dir); err != nil {
+	if t.game, err = e.read(ctx); err != nil {
 		return nil, err
 	}
 	scenes, ui := t.units()
 	t.logf("%s: %d lines, %d choices and buttons", t.game.Title, count(scenes), len(ui))
-	if !o.Force && !isOurs(dir) {
+	if !o.Force && !e.ours() {
 		if n, all := t.game.russian(); n > all/2 {
 			return nil, fmt.Errorf("%w: %d of %d lines; choose it in the game's settings", ErrHasRussian, n, all)
 		}
@@ -134,8 +136,13 @@ func Translate(ctx context.Context, dir string, o Options) (*Report, error) {
 	if t.glossary, err = glossary.Load(filepath.Join(t.work, "glossary.json")); err != nil {
 		return nil, fmt.Errorf("glossary: %w", err)
 	}
-	for en, ru := range engineRussian() {
-		t.memory.Add(Record{Who: "#ui", EN: en, RU: ru, Human: true})
+	if _, ok := e.(renpyGame); ok {
+		for en, ru := range engineRussian() {
+			t.memory.Add(Record{Who: "#ui", EN: en, RU: ru, Human: true})
+		}
+	}
+	for _, r := range t.game.Known {
+		t.memory.Add(r)
 	}
 	names := map[string]string{}
 	for _, from := range o.From {
@@ -164,7 +171,7 @@ func Translate(ctx context.Context, dir string, o Options) (*Report, error) {
 	var spoken []string
 	for _, us := range scenes {
 		for _, u := range us {
-			if u.ru == "" {
+			if u.ru == "" && ends(u.en) {
 				spoken = append(spoken, u.en)
 			}
 		}
@@ -187,7 +194,7 @@ func Translate(ctx context.Context, dir string, o Options) (*Report, error) {
 	if err := t.memory.Save(filepath.Join(t.work, "memory.json")); err != nil {
 		return nil, err
 	}
-	if err := t.install(ctx, scenes, ui); err != nil {
+	if err := e.write(ctx, t, scenes, ui); err != nil {
 		return nil, err
 	}
 	t.report.Took = time.Since(t.start)

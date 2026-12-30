@@ -4,6 +4,7 @@ go 1.27.4
 
 require (
 	github.com/fess932/novelkit v0.15.1
+	github.com/klauspost/compress v1.21.0
 	golang.org/x/image v0.49.0
 )
 

@@ -21,6 +21,7 @@ RUSSIAN
 
 CODES
 - Everything in square brackets [like_this], in braces {i}...{/i}, {w}, and \n is read by the game. Copy each code exactly, letter for letter, once for each time it occurs, at the matching place. Never translate or decline what is inside.
+- {name}, {anna}, {v1}, [name], %s, %d are replaced by a name, word or number that never changes its form: build the sentence so that it reads right with the plain form there («Поговорить: {v1}», «{anna} говорит, что…»).
 - Keep *asterisks* around the matching words.
 
 OUTPUT
